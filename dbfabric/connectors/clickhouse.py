@@ -327,3 +327,9 @@ class ClickHouseWriter(Writer):
                 self.insert(full, [[*r, *old[_key(r[p] for p in pos)]] for r in same])
             if new:
                 self.insert(ref, new)
+
+    def delete(self, ref: TableRef, rows: list[list], keys: list[str]) -> None:
+        for i in range(0, len(rows), 100):
+            params: dict = {}
+            clause = self.owner._matching(ref, keys, rows[i:i + 100], params)
+            self.owner.client.command(f"delete from {self.owner._full(ref.schema, ref.name)} where {clause}", params)

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 
-from .base import Column, Connector, ConnectorError, Filter, TableRef, Writer
+from .base import Column, Connector, ConnectorError, Filter, Refused, TableRef, Writer
 from .catalog import BY_ID, ENGINES, secret_names
 
 SQL_DRIVERS = {"postgresql", "cockroachdb", "redshift", "mysql", "mariadb", "mssql", "oracle", "sqlite", "snowflake", "bigquery", "db2"}
@@ -52,5 +52,5 @@ def explain(exc: BaseException, secrets: list[str] = ()) -> str:
     return text[:600]
 
 
-__all__ = ["BY_ID", "ENGINES", "Column", "Connector", "ConnectorError", "Filter", "TableRef", "Writer",
+__all__ = ["BY_ID", "ENGINES", "Column", "Connector", "ConnectorError", "Filter", "Refused", "TableRef", "Writer",
            "explain", "open_connector", "secret_names"]

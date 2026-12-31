@@ -214,3 +214,8 @@ class CassandraWriter(Writer):
         if set(keys) != set(actual):
             raise ConnectorError(f"Cassandra matches rows by the table's own key: {', '.join(actual)}.")
         self.insert(ref, rows)
+
+    def delete(self, ref: TableRef, rows, keys) -> None:
+        only = TableRef(ref.schema, ref.name, [next(c for c in ref.columns if c.name == k) for k in keys])
+        stmt = self.owner.session.prepare(f"DELETE FROM {_q(ref.schema or self.owner.default_schema())}.{_q(ref.name)} WHERE {' AND '.join(f'{_q(k)} = ?' for k in keys)}")
+        execute_concurrent_with_args(self.owner.session, stmt, [self._shape(only, r) for r in rows], concurrency=64)

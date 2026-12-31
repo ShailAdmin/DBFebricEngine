@@ -260,3 +260,8 @@ class RedisWriter(Writer):
             if fields:
                 pipe.hset(name, mapping=fields)
         pipe.execute()
+
+    def delete(self, ref: TableRef, rows: list[list], keys: list[str]) -> None:
+        if keys != [KEY] and keys != self.owner._own(ref.schema, ref.name):
+            raise ConnectorError("Redis finds rows by their key only.")
+        self._drop([_store(r[0]) if keys == [KEY] else self.owner._name(ref.name, r) for r in rows])

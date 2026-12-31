@@ -19,7 +19,7 @@ export function Keys() {
       {keys.data?.length === 0 && <Empty title="No keys yet" action={can && <Button kind="main" onClick={() => setAdding(true)}>Create a key</Button>}>Give each application its own key, so you can switch one off without affecting the others.</Empty>}
       {!!keys.data?.length && <div className="scroll"><table className="list">
         <thead><tr><th>Name</th><th>Starts with</th><th>Can call</th><th>Limit</th><th>Expires</th><th>Last used</th><th><span className="sr">Actions</span></th></tr></thead>
-        <tbody>{keys.data.map((k) => <tr key={k.id}><td className="strong">{k.name}</td><td className="code">{k.prefix}…</td><td className="wrap">{k.endpoints ? k.endpoints.map(name).join(", ") : "All endpoints"}</td>
+        <tbody>{keys.data.map((k) => <tr key={k.id}><td className="strong">{k.name}</td><td className="code">{k.prefix}…</td><td className="wrap">{k.endpoints ? k.endpoints.map(name).join(", ") : k.writes ? "All endpoints" : "All endpoints that read data"}</td>
           <td>{k.per_minute ? `${k.per_minute.toLocaleString()} a minute` : "None"}</td><td><Expiry at={k.expires} /></td><td>{ago(k.last_used)}</td><td className="rowactions">{can && <><Button kind="quiet" onClick={() => setEdit(k)}>Change</Button><Button kind="quiet" onClick={() => setDrop(k)}>Revoke</Button></>}</td></tr>)}</tbody>
       </table></div>}
       {(adding || edit) && <KeyForm endpoints={ends.data ?? []} old={edit} onClose={() => { setAdding(false); setEdit(null); }} onDone={(k) => { setAdding(false); setEdit(null); if (k) setFresh(k); else toast("Changes saved"); keys.reload(); }} />}
@@ -46,6 +46,7 @@ function Expiry({ at }: { at: number | null }) {
 function KeyForm({ endpoints, old, onClose, onDone }: { endpoints: EndpointRow[]; old: ApiKey | null; onClose: () => void; onDone: (key: string | null) => void }) {
   const [name, setName] = useState(old?.name ?? "");
   const [scope, setScope] = useState<"all" | "some">(old?.endpoints ? "some" : "all");
+  const [writes, setWrites] = useState(!!old?.writes);
   const [picked, setPicked] = useState<number[]>(old?.endpoints?.filter((id) => endpoints.some((e) => e.id === id)) ?? []);
   const [ends, setEnds] = useState(old?.expires ? "date" : "never");
   const [day, setDay] = useState(local(old?.expires ?? Date.now() / 1000 + 90 * DAY));
@@ -54,7 +55,7 @@ function KeyForm({ endpoints, old, onClose, onDone }: { endpoints: EndpointRow[]
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     const expires = ends === "never" ? null : ends === "date" ? (old?.expires && local(old.expires) === day ? old.expires : endOf(day)) : endOf(local(Date.now() / 1000 + +ends * DAY));
-    const body = { name, endpoints: scope === "all" ? null : picked, expires, per_minute: limit ? +limit : null };
+    const body = { name, endpoints: scope === "all" ? null : picked, expires, per_minute: limit ? +limit : null, writes: scope === "all" && writes };
     try {
       if (old) await put(`/keys/${old.id}`, body);
       onDone(old ? null : (await post<{ key: string }>("/keys", body)).key);
@@ -67,6 +68,7 @@ function KeyForm({ endpoints, old, onClose, onDone }: { endpoints: EndpointRow[]
       <form id="key" className="stack" onSubmit={submit}>
         <Field label="Which application is it for?">{(id) => <Input id={id} autoFocus required maxLength={80} placeholder="Mobile app" value={name} onChange={(e) => setName(e.target.value)} />}</Field>
         <Segmented label="What the key can call" value={scope} onChange={setScope} options={[["all", "All endpoints"], ["some", "Only some"]]} />
+        {scope === "all" && <label className="check"><input type="checkbox" checked={writes} onChange={(e) => setWrites(e.target.checked)} />Also the endpoints that add, update or delete data</label>}
         {scope === "some" && <div className="checks">{endpoints.map((e) => <label key={e.id} className="check"><input type="checkbox" checked={picked.includes(e.id)}
           onChange={() => setPicked((p) => (p.includes(e.id) ? p.filter((x) => x !== e.id) : [...p, e.id]))} />{e.method} {e.path}</label>)}{!endpoints.length && <p className="none">There are no endpoints yet.</p>}</div>}
         <div className="grid">

@@ -119,6 +119,7 @@ class KeyIn(BaseModel):
     endpoints: list[int] | None = None
     expires: float | None = Field(None, gt=0, lt=1e11)
     per_minute: int | None = Field(None, ge=1, le=1_000_000)
+    writes: bool = False
 
 
 class SitesIn(BaseModel):
@@ -897,6 +898,7 @@ def create_app(store: Store | None = None) -> FastAPI:
         for e in out:
             spec = json.loads(e.pop("spec"))
             e["public"] = bool(spec.get("public"))
+            e["action"] = serve.action_of(spec)
             e["reads"] = "SQL query" if spec.get("mode") == "sql" else spec.get("table")
         return out
 
@@ -954,7 +956,7 @@ def create_app(store: Store | None = None) -> FastAPI:
         begun = time.perf_counter()
         try:
             result, count = reach(body.connection_id, lambda c: serve.execute(c, body.spec, body.values))
-            status, payload = 200, result
+            status, payload = 201 if serve.action_of(body.spec) == "add" else 200, result
         except serve.RequestError as exc:
             status, payload, count = exc.status, {"error": str(exc)}, 0
         return Response(serve.dumps({"status": status, "ms": round((time.perf_counter() - begun) * 1000, 1), "count": count, "body": payload}),
@@ -1008,7 +1010,7 @@ def create_app(store: Store | None = None) -> FastAPI:
     # ---- API keys -------------------------------------------------------
     @app.get("/internal/keys")
     def keys(_: dict = Depends(user)):
-        out = store.all("SELECT id, name, prefix, endpoints, created, last_used, expires, per_minute FROM api_keys ORDER BY id DESC")
+        out = store.all("SELECT id, name, prefix, endpoints, created, last_used, expires, per_minute, writes FROM api_keys ORDER BY id DESC")
         for k in out:
             k["endpoints"] = json.loads(k["endpoints"]) if k["endpoints"] else None
         return out
@@ -1018,8 +1020,8 @@ def create_app(store: Store | None = None) -> FastAPI:
         if body.endpoints is not None and not body.endpoints:
             raise HTTPException(400, "Pick at least one endpoint for this key.")
         key, prefix, digest = security.new_api_key()
-        kid = store.run("INSERT INTO api_keys(name, prefix, hash, endpoints, created, expires, per_minute, created_by) VALUES (?,?,?,?,?,?,?,?)", body.name.strip(), prefix, digest,
-                        json.dumps(body.endpoints) if body.endpoints is not None else None, time.time(), body.expires, body.per_minute, me["id"])
+        kid = store.run("INSERT INTO api_keys(name, prefix, hash, endpoints, created, expires, per_minute, created_by, writes) VALUES (?,?,?,?,?,?,?,?,?)", body.name.strip(), prefix, digest,
+                        json.dumps(body.endpoints) if body.endpoints is not None else None, time.time(), body.expires, body.per_minute, me["id"], int(body.writes))
         note("keys", me, "API key created", body.name.strip(), "/keys")
         return {"id": kid, "key": key}
 
@@ -1028,8 +1030,8 @@ def create_app(store: Store | None = None) -> FastAPI:
         existing("api_keys", kid, "key")
         if body.endpoints is not None and not body.endpoints:
             raise HTTPException(400, "Pick at least one endpoint for this key.")
-        store.run("UPDATE api_keys SET name=?, endpoints=?, expires=?, per_minute=? WHERE id=?", body.name.strip(), json.dumps(body.endpoints) if body.endpoints is not None else None,
-                  body.expires, body.per_minute, kid)
+        store.run("UPDATE api_keys SET name=?, endpoints=?, expires=?, per_minute=?, writes=? WHERE id=?", body.name.strip(), json.dumps(body.endpoints) if body.endpoints is not None else None,
+                  body.expires, body.per_minute, int(body.writes), kid)
         note("keys", me, "API key changed", body.name.strip(), "/keys")
         return {"ok": True}
 
@@ -1051,10 +1053,16 @@ def create_app(store: Store | None = None) -> FastAPI:
             given = auth[7:].strip()
         return store.one("SELECT * FROM api_keys WHERE hash=?", security.sha(given)) if given else None
 
+    def opens(key: dict, e: dict) -> bool:
+        """A key for every endpoint still needs a separate yes for the ones that change data."""
+        if key["endpoints"]:
+            return e["id"] in json.loads(key["endpoints"])
+        return bool(key["writes"]) or serve.action_of(e["spec"]) == "read"
+
     def expired(key: dict) -> bool:
         return bool(key["expires"]) and key["expires"] <= time.time()
 
-    def answer(request: Request, e: dict, given: dict) -> Response:
+    def answer(request: Request, e: dict, given: dict, records: list | None) -> Response:
         begun = time.perf_counter()
         client = request.client.host if request.client else ""
         key = key_for(request)
@@ -1065,8 +1073,7 @@ def create_app(store: Store | None = None) -> FastAPI:
                     raise serve.RequestError("Send a valid API key in the X-API-Key header.", 401)
                 if expired(key):
                     raise serve.RequestError("This API key has expired.", 401)
-                allowed = json.loads(key["endpoints"]) if key["endpoints"] else None
-                if allowed is not None and e["id"] not in allowed:
+                if not opens(key, e):
                     raise serve.RequestError("This API key is not allowed to call this endpoint.", 403)
                 if key["per_minute"]:
                     left, wait = meter.take(key["id"], key["per_minute"])
@@ -1075,8 +1082,13 @@ def create_app(store: Store | None = None) -> FastAPI:
                         headers["Retry-After"] = str(wait)
                         log_it = left == -1  # one line a minute, so that a runaway program does not fill the log
                         raise serve.RequestError(f"This API key can make {key['per_minute']} requests a minute. Try again in {wait} seconds.", 429)
-            body, count = serve.execute(pool.get(e["connection_id"]), e["spec"], given)
-            status, response = 200, reply(200, body)
+            action = serve.action_of(e["spec"])
+            if records is not None and action == "read":
+                raise serve.RequestError("The request body has to be a JSON object.")
+            conn = pool.get(e["connection_id"])
+            body, count = serve.execute(conn, e["spec"], given) if action == "read" else serve.change(conn, e["spec"], given, records)
+            status = 201 if action == "add" else 200
+            response = reply(status, body)
         except serve.RequestError as exc:
             status, error = exc.status, str(exc)
             response = reply(status, {"error": error})
@@ -1094,13 +1106,14 @@ def create_app(store: Store | None = None) -> FastAPI:
             store.run("UPDATE api_keys SET last_used=? WHERE id=?", time.time(), key["id"])
         return response
 
-    @app.api_route("/api/{path:path}", methods=["GET", "POST"])
+    @app.api_route("/api/{path:path}", methods=["GET", "POST", "PUT", "PATCH", "DELETE"])
     async def public_api(path: str, request: Request):
         e, in_path, known = await run_in_threadpool(lambda: router().find(request.method, "/" + path))
         if e is None:
             return reply(405 if known else 404, {"error": "This path does not accept that method." if known else "There is no endpoint at this path."})
         given: dict[str, Any] = dict(request.query_params)
-        if request.method == "POST":
+        records = None
+        if request.method != "GET":
             raw = b""
             async for part in request.stream():
                 raw += part
@@ -1111,11 +1124,14 @@ def create_app(store: Store | None = None) -> FastAPI:
                     body = json.loads(raw)
                 except ValueError:
                     return reply(400, {"error": "The request body is not valid JSON."})
-                if not isinstance(body, dict):
+                if isinstance(body, list):
+                    records = body
+                elif isinstance(body, dict):
+                    given.update(body)
+                else:
                     return reply(400, {"error": "The request body has to be a JSON object."})
-                given.update(body)
         given.update(in_path)
-        return await run_in_threadpool(answer, request, e, given)
+        return await run_in_threadpool(answer, request, e, given, records)
 
     # ---- documentation for developers ------------------------------------
     def described(request: Request, allowed) -> dict:
@@ -1136,8 +1152,7 @@ def create_app(store: Store | None = None) -> FastAPI:
             raise HTTPException(401, "This API key is not valid.")
         if key and expired(key):
             raise HTTPException(401, "This API key has expired.")
-        only = json.loads(key["endpoints"]) if key and key["endpoints"] else None
-        return described(request, lambda e: e["spec"].get("public") or key and (only is None or e["id"] in only))
+        return described(request, lambda e: e["spec"].get("public") or key and opens(key, e))
 
     @app.get("/health")
     def health():

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import warnings
@@ -18,11 +19,13 @@ from sqlalchemy.dialects import mssql, mysql, oracle, postgresql
 from sqlalchemy.pool import NullPool
 
 from .. import types as T
-from .base import Column, Connector, ConnectorError, Filter, TableRef, Writer
+from .base import Column, Connector, ConnectorError, Filter, Refused, TableRef, Writer, _alike, too_many
 
 warnings.filterwarnings("ignore", message="Did not recognize type")
 warnings.filterwarnings("ignore", message="Dialect sqlite.*Decimal")
 
+log = logging.getLogger("dbfabric")
+VALUE_ERRORS = re.compile(r"\((?:1364|1264|1366|1406|2628|8152|8115),|ORA-(?:12899|01438|01400)")  # not sorted under data errors by the drivers
 API_TIMEOUT = 30  # seconds a query behind an API endpoint may run
 SYSTEM_SCHEMAS = {
     "postgresql": {"information_schema", "pg_catalog", "pg_toast"},
@@ -498,6 +501,74 @@ class SqlConnector(Connector):
                 if self.driver == "sqlite":
                     conn.execute(sa.text("PRAGMA query_only = OFF"))
 
+    # ---- single records -------------------------------------------------
+    @contextmanager
+    def _unit(self):
+        """One transaction. What breaks a rule of the table is the caller's mistake, not a broken database."""
+        try:
+            with self.engine.begin() as conn:
+                yield conn
+        except sa.exc.IntegrityError as exc:
+            log.info("a change was refused: %s", exc.orig)
+            raise Refused("The table does not accept this. A key may already exist, a linked record may be missing or still in use, or a value is not allowed.") from exc
+        except sa.exc.DBAPIError as exc:
+            if not isinstance(exc, sa.exc.DataError) and not VALUE_ERRORS.search(str(exc.orig)[:300]):
+                raise
+            log.info("a change was refused: %s", exc.orig)
+            raise Refused("The table does not accept this. A value is missing, too long, too large or of the wrong kind for its column.") from exc
+
+    def add(self, schema, table, rows: list[dict]) -> list[dict]:
+        info = {c.name: c for c in self.columns(schema, table)}
+        out = []
+        with self._unit() as conn:
+            writer = SqlWriter(self, conn)
+            for names, group in _alike(rows):
+                if len(group) > 1 or self.driver in ("bigquery", "redshift", "snowflake"):
+                    writer.insert(TableRef(schema, table, [info[n] for n in names]), [[r[n] for n in names] for r in group])
+                    out += group
+                    continue
+                t = SqlWriter(self, conn)._table(TableRef(schema, table, [c for c in info.values() if c.name in names or c.pk]))
+                if self.driver == "sqlite" and len(t.primary_key) == 1 and isinstance(next(iter(t.primary_key)).type, sa.Integer):
+                    next(iter(t.primary_key)).autoincrement = True
+                if self.driver == "mssql":  # OUTPUT does not work on tables with triggers
+                    t.implicit_returning = False
+                values = dict(zip(names, writer._adapt([[group[0][n] for n in names]])[0]))
+                stmt = sa.insert(t).values(values) if values else sa.insert(t)
+                if conn.dialect.name in ("postgresql", "cockroachdb") and len(t.primary_key):  # also finds keys made by a default, such as a UUID
+                    made = conn.execute(stmt.returning(*t.primary_key.columns)).one()
+                else:
+                    made = conn.execute(stmt).inserted_primary_key or ()
+                out.append({**{c.name: v for c, v in zip(t.primary_key.columns, made) if v is not None}, **group[0]})
+        return out
+
+    def _changed(self, schema, table, statement, clauses: list, most: int) -> int:
+        with self._unit() as conn:
+            if not self.transactional or self.driver in ("redshift", "snowflake"):  # nothing to take back, or no reliable count
+                n = int(conn.execute(sa.select(sa.func.count()).select_from(self._from(schema, table)).where(*clauses)).scalar())
+                if 0 < n <= most:
+                    conn.execute(statement)
+            else:
+                n = conn.execute(statement).rowcount
+            if n > most:  # leaving with an error takes the change back
+                raise Refused(too_many(most))
+        return n
+
+    def change(self, schema, table, values: dict, filters, most: int) -> int:
+        clauses = self._where(schema, table, filters)
+        if not clauses:
+            raise ConnectorError("A change needs at least one condition.")
+        with self.engine.connect() as conn:
+            writer = SqlWriter(self, conn)
+            t = writer._table(TableRef(schema, table, [c for c in self.columns(schema, table) if c.name in values]))
+        values = dict(zip(values, writer._adapt([list(values.values())])[0]))
+        return self._changed(schema, table, sa.update(t).values(values).where(*clauses), clauses, most)
+
+    def remove(self, schema, table, filters, most: int) -> int:
+        clauses = self._where(schema, table, filters)
+        if not clauses:
+            raise ConnectorError("A change needs at least one condition.")
+        return self._changed(schema, table, sa.delete(self._from(schema, table)).where(*clauses), clauses, most)
+
     # ---- creating and writing -------------------------------------------
     def _make_type(self, t: dict, pk: bool) -> sa.types.TypeEngine:
         """The best native column type for a neutral type."""
@@ -660,6 +731,14 @@ class SqlWriter(Writer):
                 for r in known])
         if fresh:
             self.insert(ref, fresh)
+
+    def delete(self, ref: TableRef, rows: list[list], keys: list[str]) -> None:
+        t = self._table(ref)
+        cols = [t.c[k] for k in keys]
+        rows = self._adapt(rows)
+        for i in range(0, len(rows), 200):
+            chunk = rows[i:i + 200]
+            self.conn.execute(sa.delete(t).where(cols[0].in_([r[0] for r in chunk]) if len(cols) == 1 else sa.or_(*[sa.and_(*[c == v for c, v in zip(cols, r)]) for r in chunk])))
 
     def finish(self, ref: TableRef) -> None:
         # Loading explicit ids does not move a PostgreSQL sequence, so the next

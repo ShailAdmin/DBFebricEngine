@@ -60,13 +60,16 @@ export type Migration = { id: number; name: string; source_id: number; target_id
 export type MigrationFull = { id: number; name: string; source_id: number; target_id: number; spec: MigrationSpec; schedule: Schedule | null; next_run: number | null; retry_at: number | null; marks: { source: string; value: string | null; updated: number }[] };
 export type PlanRow = { source: string; target: string; creates: boolean; mode: string; columns: number; problems: string[]; warnings: string[] };
 export type Param = { name: string; type: string; required?: boolean; default?: string; about?: string };
+export type Action = "read" | "add" | "change" | "delete";
+export type FieldValue = { column: string; param?: string; value?: string; now?: boolean };
 export type EndpointSpec = {
+  action?: Action; values?: FieldValue[]; most?: number;
   mode: "table" | "sql"; schema?: string; table?: string; sql?: string; fields: { column: string; name?: string }[]; filters: RowFilter[]; params: Param[];
   order: { column: string; desc: boolean }[]; result: "list" | "one"; limit?: number; max_limit?: number; payload?: unknown; public?: boolean; not_found?: string; about?: string;
 };
-export type EndpointRow = { id: number; name: string; method: string; path: string; enabled: number; connection_id: number; connection: string; calls: number; errors: number; public: boolean; reads: string };
+export type EndpointRow = { id: number; name: string; method: string; path: string; enabled: number; connection_id: number; connection: string; calls: number; errors: number; public: boolean; reads: string; action: Action };
 export type EndpointFull = { id: number; name: string; method: string; path: string; enabled: number; connection_id: number; spec: EndpointSpec };
-export type ApiKey = { id: number; name: string; prefix: string; endpoints: number[] | null; created: number; last_used: number | null; expires: number | null; per_minute: number | null };
+export type ApiKey = { id: number; name: string; prefix: string; endpoints: number[] | null; created: number; last_used: number | null; expires: number | null; per_minute: number | null; writes: number };
 export type Call = { at: number; status: number; ms: number; rows: number | null; key_name: string | null; client: string; error: string | null };
 
 export const OPS: [string, string][] = [

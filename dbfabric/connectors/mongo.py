@@ -15,9 +15,10 @@ from bson.codec_options import CodecOptions
 from bson.decimal128 import Decimal128, create_decimal128_context
 import decimal
 from pymongo import MongoClient, UpdateOne
+from pymongo.errors import BulkWriteError, DuplicateKeyError
 
 from .. import types as T
-from .base import Column, Connector, ConnectorError, Filter, TableRef, Writer, window
+from .base import Column, Connector, ConnectorError, Filter, Refused, TableRef, Writer, too_many, window
 from .sql import _ca_file
 
 SAMPLE = 200
@@ -171,6 +172,39 @@ class MongoConnector(Connector):
             return [tuple(_plain(d.get(c)) for c in table.names) for d in self.db[table.name].find(query, fields)]
         yield find
 
+    def add(self, schema, table, rows: list[dict]) -> list[dict]:
+        self.columns(schema, table)
+        docs = [{n: _store(v) for n, v in r.items()} for r in rows]
+        try:
+            ids = self.db[table].insert_many(docs).inserted_ids
+        except DuplicateKeyError:
+            raise Refused("A record with this key already exists.") from None
+        except BulkWriteError as exc:
+            if any(e.get("code") == 11000 for e in exc.details.get("writeErrors", [])):
+                self.db[table].delete_many({"_id": {"$in": [d["_id"] for d in docs[:exc.details.get("nInserted", 0)]]}})
+                raise Refused("A record with this key already exists.") from None
+            raise
+        return [{"_id": _plain(i), **r} for i, r in zip(ids, rows)]
+
+    def _which(self, schema, table, filters, most: int) -> tuple[dict, int]:
+        query = self._query(schema, table, list(filters))
+        if not query:
+            raise ConnectorError("A change needs at least one condition.")
+        n = self.db[table].count_documents(query, limit=most + 1)
+        if n > most:
+            raise Refused(too_many(most))
+        return query, n
+
+    def change(self, schema, table, values: dict, filters, most: int) -> int:
+        if "_id" in values:
+            raise ConnectorError("The key of a record cannot be changed in this database. Add a new record and delete the old one.")
+        query, n = self._which(schema, table, filters, most)
+        return self.db[table].update_many(query, {"$set": {k: _store(v) for k, v in values.items()}}).matched_count if n else 0
+
+    def remove(self, schema, table, filters, most: int) -> int:
+        query, n = self._which(schema, table, filters, most)
+        return self.db[table].delete_many(query).deleted_count if n else 0
+
     def create_table(self, table: TableRef) -> None:
         self.db.create_collection(table.name)
         self._column_cache.pop((table.schema, table.name), None)
@@ -206,3 +240,7 @@ class MongoWriter(Writer):
                 raise ConnectorError(f"A row for {ref.name} has an empty key ({', '.join(keys)}), so it cannot be matched.")
             ops.append(UpdateOne({k: d[k] for k in keys}, {"$set": d}, upsert=True))
         self.owner.db[ref.name].bulk_write(ops, ordered=True)
+
+    def delete(self, ref: TableRef, rows, keys) -> None:
+        query = {keys[0]: {"$in": [x for r in rows for x in _ids(keys[0], _store(r[0]))]}} if len(keys) == 1 else {"$or": [{k: _store(v) for k, v in zip(keys, r)} for r in rows]}
+        self.owner.db[ref.name].delete_many(query)

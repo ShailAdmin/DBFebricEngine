@@ -299,3 +299,4 @@ dialog .panel.narrow { border: 0; padding: 0; max-width: none; }
 .axis { display: flex; justify-content: space-between; font-size: .8rem; color: var(--soft); padding-top: 4px; }
 .between .select { min-width: 210px; }
 @media (max-width: 760px) { .days { grid-template-columns: minmax(0, 1fr); } }
+.fields .pair .select { min-width: 104px; }

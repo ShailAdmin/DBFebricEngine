@@ -13,6 +13,10 @@ class ConnectorError(Exception):
     """A problem worth showing to the person using the app, in plain words."""
 
 
+class Refused(ConnectorError):
+    """A change that was not made because of what is in the request or in the table."""
+
+
 @dataclass
 class Column:
     name: str
@@ -64,6 +68,10 @@ class Writer:
         raise NotImplementedError
 
     def upsert(self, table: TableRef, rows: list[list], keys: list[str]) -> None:
+        raise NotImplementedError
+
+    def delete(self, table: TableRef, rows: list[list], keys: list[str]) -> None:
+        """Remove rows by their keys. Each row holds only the values of `keys`."""
         raise NotImplementedError
 
     def finish(self, table: TableRef) -> None:
@@ -145,6 +153,59 @@ class Connector:
     def close(self) -> None:
         pass
 
+    # ---- single records, for endpoints that change data -----------------
+    def add(self, schema: str | None, table: str, rows: list[dict]) -> list[dict]:
+        """Add records and return them, with the keys the database made up where it says so."""
+        info = {c.name: c for c in self.columns(schema, table)}
+        keys = [c.name for c in info.values() if c.pk]
+        for names, group in _alike(rows):
+            ref = TableRef(schema, table, [info[n] for n in names])
+            if self.needs_key and not all(r.get(k) not in (None, "") for r in group for k in keys):
+                raise Refused(f"A new record needs a value for its key: {', '.join(keys)}.")
+            if keys and all(k in names for k in keys):
+                wanted = [[r[k] for k in keys] for r in group]
+                with self.lookup(TableRef(schema, table, [info[k] for k in keys]), keys) as find:
+                    if len({tuple(map(str, w)) for w in wanted}) < len(wanted) or find(wanted):
+                        raise Refused("A record with this key already exists.")
+            with self.writer() as w:
+                w.insert(ref, [[r[n] for n in names] for r in group])
+                w.finish(ref)
+        return rows
+
+    def _found(self, schema: str | None, table: str, filters: list[Filter], most: int) -> tuple[list[Column], list[str], list[tuple]]:
+        info = self.columns(schema, table)
+        keys = [c.name for c in info if c.pk]
+        if not keys:
+            raise ConnectorError(f"{table} has no key, so single records in it cannot be changed.")
+        rows = [r for part in self.read(schema, table, [c.name for c in info], filters=filters, limit=most + 1) for r in part]
+        if len(rows) > most:
+            raise Refused(too_many(most))
+        return info, keys, rows
+
+    def change(self, schema: str | None, table: str, values: dict, filters: list[Filter], most: int) -> int:
+        """Set columns on the records that match. Changes nothing if more than `most` do."""
+        info, keys, rows = self._found(schema, table, filters, most)
+        if set(keys) & set(values):
+            raise ConnectorError("The key of a record cannot be changed in this database. Add a new record and delete the old one.")
+        if rows:
+            names = [c.name for c in info]
+            ref = TableRef(schema, table, [c for c in info if c.name in keys or c.name in values])
+            with self.writer() as w:
+                w.upsert(ref, [[values.get(n, r[names.index(n)]) for n in ref.names] for r in rows], keys)
+                w.finish(ref)
+        return len(rows)
+
+    def remove(self, schema: str | None, table: str, filters: list[Filter], most: int) -> int:
+        """Delete the records that match. Deletes nothing if more than `most` do."""
+        info, keys, rows = self._found(schema, table, filters, most)
+        if rows:
+            names = [c.name for c in info]
+            ref = TableRef(schema, table, info)
+            with self.writer() as w:
+                w.delete(ref, [[r[names.index(k)] for k in keys] for r in rows], keys)
+                w.finish(ref)
+        return len(rows)
+
     # ---- shared helpers -------------------------------------------------
     def typed_filters(self, schema: str | None, table: str, filters: list[Filter]) -> list[Filter]:
         """Check the filter columns exist and convert values to their types."""
@@ -177,6 +238,19 @@ class Connector:
             return T.coerce(f.value, kind)
         except T.ConversionError as exc:
             raise ConnectorError(f"The value for “{f.column}” does not fit: {exc}.") from None
+
+
+def too_many(most: int) -> str:
+    return f"More than {most:,} records match, so nothing was changed." if most > 1 else "More than one record matches, so nothing was changed."
+
+
+def _alike(rows: list[dict]) -> Iterator[tuple[list[str], list[dict]]]:
+    """Rows that fill the same columns, together."""
+    groups: dict[tuple, list[dict]] = {}
+    for r in rows:
+        groups.setdefault(tuple(r), []).append(r)
+    for names, group in groups.items():
+        yield list(names), group
 
 
 def matches(value: Any, f: Filter) -> bool:

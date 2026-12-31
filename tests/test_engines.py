@@ -228,3 +228,66 @@ def test_newest_row_is_not_missed(lab, live, engine, kind, tmp_path):
     run = lab.wait(lab.runner.start(run["migration_id"]))
     assert run["status"] == "done" and run["tables"][0]["written"] == 0, run
     assert b.count(None, name) == 1
+
+
+@pytest.mark.parametrize("pair", ENGINES, indirect=True, ids=str)
+def test_written_endpoints(pair):
+    """Adding, changing and deleting one record through an endpoint, on every engine."""
+    lab, engine, pg, other, n = pair
+    table = "wr_" + engine
+    seed(pg, table)
+    drop(other, None, table)
+    run = lab.migrate("pg", engine, [{"source": table}])
+    assert run["status"] == "done", run["tables"]
+    kinds = {"id": "integer", "code": "text", "price": "number", "active": "boolean", "seen": "datetime", "doc": "json", "raw": "text"}
+    values = [{"column": c, "param": c} for c in kinds]
+    params = [{"name": c, "type": k} for c, k in kinds.items()]
+
+    def one(i):
+        got = [dict(zip(COLUMNS, r)) for part in other.read(None, table, COLUMNS, filters=[Filter("id", "eq", str(i))]) for r in part]
+        assert len(got) == 1, got
+        return got[0]
+
+    def refused(status, spec, given, records=None):
+        with pytest.raises(serve.RequestError) as e:
+            serve.change(other, spec, given, records)
+        assert e.value.status == status, e.value
+        return str(e.value)
+    add = {"action": "add", "table": table, "values": values, "params": params, "most": 3, "payload": {"n": "{{count}}", "new": "{{data}}"}}
+    serve.check("POST", "/x", add)
+    body, count = serve.change(other, add, {"id": 70, "code": "new", "price": "12.50", "active": True, "seen": "2026-03-01T10:00:00+05:30", "doc": {"a": [1]}, "raw": "AP8="})
+    assert count == 1 and body["n"] == 1 and body["new"]["code"] == "new" and int(body["new"]["id"]) == 70
+    got = one(70)
+    assert got["code"] == "new" and T.coerce(got["price"], "decimal") == Decimal("12.5") and T.coerce(got["active"], "boolean") is True and got["Mixed Case"] is None
+    assert T.coerce(got["seen"], "datetimetz") == dt.datetime(2026, 3, 1, 4, 30, tzinfo=UTC) and T.coerce(got["doc"], "json") == {"a": [1]}
+    assert engine == "redis" or T.coerce(got["raw"], "binary") == b"\x00\xff"  # Redis has no binary type
+    if [c.name for c in other.columns(None, table) if c.pk] == ["id"]:  # elsewhere id is a field like any other
+        assert "already exist" in refused(409, add, {"id": 70, "code": "again"})
+    assert one(70)["code"] == "new"
+    assert serve.change(other, add, {}, [{"id": 71, "code": "b1"}, {"id": 72, "code": "b2", "price": 1}])[1] == 2
+    assert other.count(None, table) == 7
+
+    change = {"action": "change", "table": table, "values": [{"column": "code", "param": "code"}, {"column": "price", "param": "price"}], "filters": [{"column": "id", "op": "eq", "param": "id"}],
+              "params": [{"name": "id", "type": "integer", "required": True}, {"name": "code", "type": "text"}, {"name": "price", "type": "number"}]}
+    serve.check("PATCH", "/x/{id}", change)
+    assert serve.change(other, change, {"id": "1", "price": 5}) == ({"price": Decimal(5)}, 1)
+    got = one(1)
+    assert got["code"] == "A-1" and T.coerce(got["price"], "decimal") == 5 and got["Mixed Case"] == ROWS[0]["mixed"] and T.coerce(got["raw"], "binary") == ROWS[0]["raw"]
+    serve.change(other, change, {"id": 1, "price": None})
+    assert one(1)["price"] is None and one(1)["code"] == "A-1"
+    refused(404, change, {"id": 999, "code": "x"})
+    refused(400, change, {"id": 1})
+    refused(400, change, {"code": "x"})
+    refused(400, change, {"id": 1, "cod": "x"})
+    wide = {**change, "filters": [{"column": "id", "op": "gte", "param": "id"}]}
+    assert "nothing was changed" in refused(409, wide, {"id": 70, "code": "x"})
+    assert one(71)["code"] == "b1"
+    assert serve.change(other, {**wide, "most": 5}, {"id": 70, "code": "x", "price": 3})[1] == 4
+    assert one(72)["code"] == "x" and one(1)["code"] == "A-1"
+
+    gone = {"action": "delete", "table": table, "filters": change["filters"], "params": change["params"][:1], "payload": {"deleted": "{{count}}"}}
+    serve.check("DELETE", "/x/{id}", gone)
+    assert serve.change(other, gone, {"id": 71})[0] == {"deleted": 1}
+    refused(404, gone, {"id": 71})
+    refused(409, {**gone, "filters": wide["filters"]}, {"id": 2})
+    assert sorted(int(r[0]) for part in other.read(None, table, ["id"]) for r in part) == [1, 2, 3, 70, 72, 2**53 + 1]

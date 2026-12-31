@@ -97,7 +97,7 @@ function Operation({ method, path, op, server, apiKey, setKey }: { method: strin
   const url = server + path.replace(/\{(\w+)\}/g, (_, n) => (values[n] ? q(values[n]) : `{${n}}`)) + (query ? "?" + query : "");
   const sent = body ? JSON.stringify(Object.fromEntries(Object.keys(body.properties ?? {}).filter((n) => values[n]).map((n) => [n, values[n]]))) : null;
   const quote = (s: string) => `'${s.replace(/'/g, "'\\''")}'`;
-  const curl = [`curl ${method === "POST" ? "-X POST " : ""}${quote(url)}`, ...(locked ? ["  -H 'X-API-Key: YOUR_KEY'"] : []), ...(sent ? ["  -H 'Content-Type: application/json'", `  -d ${quote(sent)}`] : [])].join(" \\\n");
+  const curl = [`curl ${method === "GET" ? "" : `-X ${method} `}${quote(url)}`, ...(locked ? ["  -H 'X-API-Key: YOUR_KEY'"] : []), ...(sent ? ["  -H 'Content-Type: application/json'", `  -d ${quote(sent)}`] : [])].join(" \\\n");
   const send = async () => {
     setBusy(true);
     setError("");
@@ -114,13 +114,15 @@ function Operation({ method, path, op, server, apiKey, setKey }: { method: strin
     }
     setBusy(false);
   };
+  const writes = !!op.responses["409"];
   const missing = inputs.some((i) => i.required && !values[i.name]);
-  const good = op.responses["200"].content["application/json"];
+  const good = (op.responses["200"] ?? op.responses["201"]).content["application/json"];
   const fields = flatten(good.schema);
   return (
     <div className="split">
       <section className="form">
         <div><h2 className="opname">{op.summary}</h2><p className="code path">{method} {path}</p></div>
+        {body?.description && <p className="about">{body.description}</p>}
         {op.description && <p className="about">{op.description}</p>}
         <p>{locked ? <>Send your API key in the <code>X-API-Key</code> header.</> : "This endpoint is public. No API key is needed."}</p>
         {inputs.length > 0 && <div><h3>What you send</h3><div className="scroll"><table className="list tight"><thead><tr><th>Name</th><th>Type</th><th>About</th></tr></thead>
@@ -130,12 +132,13 @@ function Operation({ method, path, op, server, apiKey, setKey }: { method: strin
           <tbody>{fields.map((f) => <tr key={f.name}><td className="code">{f.name}</td><td className="wrap">{f.type}</td></tr>)}</tbody></table></div>}
           <pre className="example" tabIndex={0} aria-label="Example answer">{JSON.stringify(good.example, null, 2)}</pre></div>
         <div><h3>When something is wrong</h3><p className="help">The answer is a message in <code>error</code>, with one of these status codes.</p>
-          <dl className="codes">{Object.entries(op.responses).filter(([c]) => c !== "200").map(([c, r]) => <div key={c}><dt className="code">{c}</dt><dd>{r.description}</dd></div>)}</dl></div>
+          <dl className="codes">{Object.entries(op.responses).filter(([c]) => c[0] !== "2").map(([c, r]) => <div key={c}><dt className="code">{c}</dt><dd>{r.description}</dd></div>)}</dl></div>
       </section>
       <aside className="try">
         <h2>Try it</h2>
         {locked && setKey && <Field label="API key" help="Keys are shown once, when they are created.">{(f) => <Input id={f} type="password" value={apiKey} onChange={(e) => setKey(e.target.value)} />}</Field>}
         {inputs.length > 0 && <div className="stack">{inputs.map((i) => <Field key={i.name} label={i.name + (i.required ? "" : " (optional)")}>{(f) => <Input id={f} value={values[i.name] ?? ""} placeholder={i.schema.default !== undefined ? String(i.schema.default) : ""} onChange={(e) => setValues((v) => ({ ...v, [i.name]: e.target.value }))} onKeyDown={(e) => e.key === "Enter" && !missing && send()} />}</Field>)}</div>}
+        {writes && <p className="help">This request changes real data.</p>}
         <Button kind="main" icon="play" busy={busy} disabled={missing || (locked && !apiKey.trim())} onClick={send}>Send request</Button>
         {locked && !apiKey.trim() && <p className="help">Enter an API key {setKey ? "" : "at the top "}to send a request.</p>}
         {error && <Notice>{error}</Notice>}

@@ -228,6 +228,37 @@ class DynamoWriter(Writer):
         actual = [k for k, _ in self.owner._keys(ref.name)]
         if set(keys) != set(actual):
             raise ConnectorError(f"DynamoDB matches rows by the table's own key: {', '.join(actual)}.")
-        self.insert(ref, rows)
+        # Writing an item replaces all of it, so carry over the attributes that are not part of the mapping.
+        letters = dict(self.owner._keys(ref.name))
+        names, extra = ref.names, []
+        latest = {tuple(self._key(letters[k], r[names.index(k)]) for k in actual): r for r in rows}
+        keys_ = [dict(zip(actual, k)) for k in latest]
+        for i in range(0, len(keys_), 100):
+            ask: dict | None = {ref.name: {"Keys": keys_[i:i + 100], "ConsistentRead": True}}
+            while ask:
+                got = self.owner.db.batch_get_item(RequestItems=ask)
+                extra += got["Responses"].get(ref.name, [])
+                ask = got.get("UnprocessedKeys")
+        old = {tuple(item[k] for k in actual): item for item in extra}
+        with self.owner.db.Table(ref.name).batch_writer() as batch:
+            for key, r in latest.items():
+                item = {k: v for k, v in old.get(key, {}).items() if k not in names}
+                item |= {n: _store(v) for n, v in zip(names, r) if v is not None} | dict(zip(actual, key))
+                batch.put_item(Item=item)
+
+    @staticmethod
+    def _key(letter: str, value: Any) -> Any:
+        if value in (None, ""):
+            raise ConnectorError("A row has an empty key, which DynamoDB does not allow.")
+        value = _store(value)
+        return T.to_text(value) if letter == "S" else value
+
+    def delete(self, ref: TableRef, rows: list[list], keys: list[str]) -> None:
+        letters = dict(self.owner._keys(ref.name))
+        if set(keys) != set(letters):
+            raise ConnectorError(f"DynamoDB matches rows by the table's own key: {', '.join(letters)}.")
+        with self.owner.db.Table(ref.name).batch_writer(overwrite_by_pkeys=list(keys)) as batch:
+            for r in rows:
+                batch.delete_item(Key={k: self._key(letters[k], v) for k, v in zip(keys, r)})
 
 

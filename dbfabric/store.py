@@ -111,6 +111,9 @@ UPGRADES = [
     CREATE INDEX calls_by_time ON calls(at);
     CREATE INDEX runs_by_time ON runs(created);
     """,
+    """
+    ALTER TABLE api_keys ADD COLUMN writes INTEGER NOT NULL DEFAULT 0;
+    """,
 ]
 
 

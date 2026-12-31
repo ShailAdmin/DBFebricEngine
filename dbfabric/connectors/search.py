@@ -327,5 +327,13 @@ class SearchWriter(Writer):
                 lines += [{"index": {"_id": own} if own else {}}, doc]
         self._send(ref, lines)
 
+    def delete(self, ref: TableRef, rows: list[list], keys: list[str]) -> None:
+        self.finish(ref)
+        ids = [str(r[0]) for r in rows] if keys == ["_id"] else [h["_id"] for i in range(0, len(rows), 200) for h in self.owner._find(ref, keys, rows[i:i + 200], False)]
+        for i in range(0, len(ids), 1000):
+            got = self.owner._call("POST", f"/{quote(ref.name, safe='')}/_bulk", raw="".join(_dumps({"delete": {"_id": d}}) + "\n" for d in ids[i:i + 1000]))
+            if any(r["delete"]["status"] not in (200, 404) for r in got["items"]):
+                raise ConnectorError("The server did not delete some of the documents.")
+
     def finish(self, ref: TableRef) -> None:
         self.owner._call("POST", f"/{quote(ref.name, safe='')}/_refresh")
