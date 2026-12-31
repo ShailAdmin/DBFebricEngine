@@ -10,7 +10,9 @@ SQL_DRIVERS = {"postgresql", "cockroachdb", "redshift", "mysql", "mariadb", "mss
 
 def open_connector(engine_id: str, config: dict, purpose: str = "job") -> Connector:
     """Build a connector. Drivers are imported on first use to keep start-up quick."""
+    from .. import network
     driver = BY_ID[engine_id]["driver"]
+    network.check(driver, config)
     if driver in SQL_DRIVERS:
         from .sql import SqlConnector
         return SqlConnector(config, purpose, driver)

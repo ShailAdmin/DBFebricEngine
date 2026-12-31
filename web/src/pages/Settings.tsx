@@ -1,5 +1,5 @@
 import { type FormEvent, useRef, useState } from "react";
-import { get, post, put, when } from "../api";
+import { BASE, get, post, put, when } from "../api";
 import { Button, Confirm, Dialog, Field, Input, Loading, Notice, Page, useData, useToast } from "../ui";
 
 type Backup = { name: string; why: "daily" | "update" | "restore"; at: number; size: number };
@@ -48,7 +48,7 @@ function Download({ onClose }: { onClose: () => void }) {
     setBusy(true);
     setError("");
     try {
-      const r = await fetch("/internal/backups/download", { method: "POST", headers: { "X-DBFabric": "1", "Content-Type": "application/json" }, body: JSON.stringify({ password }) });
+      const r = await fetch(BASE + "/internal/backups/download", { method: "POST", headers: { "X-DBFabric": "1", "Content-Type": "application/json" }, body: JSON.stringify({ password }) });
       if (!r.ok) throw new Error((await r.json()).detail);
       const a = document.createElement("a");
       a.href = URL.createObjectURL(await r.blob());
@@ -82,7 +82,7 @@ function Upload({ onClose, onDone }: { onClose: () => void; onDone: () => void }
     setBusy(true);
     setError("");
     try {
-      const r = await fetch("/internal/backups/upload", { method: "POST", headers: { "X-DBFabric": "1", "X-Backup-Password": encodeURIComponent(password) }, body: file.current!.files![0] });
+      const r = await fetch(BASE + "/internal/backups/upload", { method: "POST", headers: { "X-DBFabric": "1", "X-Backup-Password": encodeURIComponent(password) }, body: file.current!.files![0] });
       if (!r.ok) throw new Error((await r.json().catch(() => null))?.detail ?? `The server answered with an error (${r.status}).`);
       onDone();
     } catch (x) {

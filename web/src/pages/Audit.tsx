@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { type AuditLine, get, when } from "../api";
+import { BASE, type AuditLine, get, when } from "../api";
 import { Button, Empty, Input, Loading, Notice, Page } from "../ui";
 
 export function Audit() {
@@ -23,7 +23,7 @@ export function Audit() {
     }
   };
   return (
-    <Page title="Audit log" sub="Who signed in, changed something or ran a migration. Nobody can edit it here." actions={<a className="btn" href={`/internal/audit/file?q=${encodeURIComponent(q)}`} download>Download as CSV</a>}>
+    <Page title="Audit log" sub="Who signed in, changed something or ran a migration. Nobody can edit it here." actions={<a className="btn" href={`${BASE}/internal/audit/file?q=${encodeURIComponent(q)}`} download>Download as CSV</a>}>
       <Input type="search" className="find" aria-label="Search the audit log" placeholder="Search by person, activity or name" value={q} onChange={(e) => setQ(e.target.value)} />
       {error && <Notice>{error}</Notice>}
       {!rows && !error && <Loading />}

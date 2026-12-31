@@ -32,7 +32,7 @@ class SsoError(Exception):
 
 
 def settings(store: Store) -> dict:
-    return {**DEFAULTS, **(store.setting(SETTING) or {})}
+    return {**DEFAULTS, **(store.setting(SETTING) or {}), **({"public_url": store.host.address} if store.host else {})}
 
 
 def redirect_uri(config: dict) -> str:
@@ -170,6 +170,8 @@ def admit(store: Store, source: str, person: str, name: str, role: str | None, a
             uid = row["id"]
             store.run("UPDATE users SET username=?, role=? WHERE id=?", name, role, uid)
         else:
+            if store.host and (full := store.host.full("users")):
+                raise SsoError(f"{full} Ask an admin of your organisation.")
             uid = store.run("INSERT INTO users(username, password, created, role, source, external_id) VALUES (?,'',?,?,?,?)", name, time.time(), role, source, person)
     except sqlite3.IntegrityError:
         raise SsoError(f"Another account in this app is already called {name}. Ask an admin to rename or delete it.") from None

@@ -3,6 +3,8 @@ import {
   useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState,
 } from "react";
 
+import { BASE } from "./api";
+
 // ---- routing ---------------------------------------------------------------
 let guard: (() => boolean) | null = null;
 export function setLeaveGuard(fn: (() => boolean) | null) {
@@ -11,14 +13,15 @@ export function setLeaveGuard(fn: (() => boolean) | null) {
 export function go(path: string, replace = false) {
   if (guard && !guard()) return;
   guard = null;
-  history[replace ? "replaceState" : "pushState"](null, "", path);
+  history[replace ? "replaceState" : "pushState"](null, "", BASE + path);
   window.dispatchEvent(new PopStateEvent("popstate"));
   window.scrollTo(0, 0);
 }
 export function usePath(): string {
-  const [path, set] = useState(location.pathname);
+  const now = () => location.pathname.slice(BASE.length) || "/";
+  const [path, set] = useState(now);
   useEffect(() => {
-    const on = () => set(location.pathname);
+    const on = () => set(now());
     window.addEventListener("popstate", on);
     return () => window.removeEventListener("popstate", on);
   }, []);
@@ -26,7 +29,7 @@ export function usePath(): string {
 }
 export function Link({ to, children, className, ...rest }: { to: string; children: ReactNode; className?: string } & Record<string, unknown>) {
   return (
-    <a href={to} className={className} {...rest} onClick={(e) => {
+    <a href={BASE + to} className={className} {...rest} onClick={(e) => {
       if (e.metaKey || e.ctrlKey || e.shiftKey || e.button) return;
       e.preventDefault();
       go(to);
@@ -42,6 +45,11 @@ export const RoleCtx = createContext<Role>("reader");
 export function useCan(needed: Role = "maintainer") {
   return RANK[useContext(RoleCtx)] >= RANK[needed];
 }
+
+// ---- the organisation, in the hosted service -------------------------------
+export type Org = { name: string; slug: string; terms: string; privacy: string; email: boolean; plan?: string; state?: "active" | "late" | "stopped"; until?: number | null; trial?: boolean; grace_days?: number; ip?: string };
+export const OrgCtx = createContext<Org | null>(null);
+export const useOrg = () => useContext(OrgCtx);
 
 // ---- data ------------------------------------------------------------------
 export function useData<T>(load: () => Promise<T>, deps: unknown[]): { data: T | null; error: string | null; reload: () => void; loading: boolean } {
@@ -95,6 +103,7 @@ const PATHS: Record<string, string> = {
   book: "M8 4C6.500 3 4.500 2.700 2.500 3v9.500c2-.3 4 0 5.500 1 1.500-1 3.500-1.300 5.500-1V3c-2-.3-4 0-5.500 1zM8 4v9.500",
   log: "M4 2.500h8v11H4zM6 5.500h4M6 8h4M6 10.500h2.500", clock: "M8 2.500a5.500 5.500 0 1 0 0 11 5.500 5.500 0 0 0 0-11zM8 5v3.200l2 1.300",
   pulse: "M2 8.500h2.800L6.500 4l3 8.500 1.700-4H14", gear: "M2.500 4.500h5M11 4.500h2.500M2.500 11.500h2.500M8.500 11.500h5M9.200 3v3M6.800 10v3",
+  card: "M2 4h12v8.500H2zM2 7h12M4.500 10h3", inbox: "M2.500 9.500L4 3.500h8l1.500 6v3h-11zM2.500 9.500H6l1 1.500h2l1-1.500h3.500",
   mail: "M2.500 4h11v8.500h-11zM2.500 4.500L8 9l5.500-4.500",
   home: "M2.500 7.500L8 3l5.500 4.500M4 6.500V13h8V6.500", users: "M6 7.500a2.300 2.300 0 1 0 0-4.600 2.300 2.300 0 0 0 0 4.600zM1.800 13c.3-2.200 2-3.500 4.200-3.500s3.900 1.300 4.200 3.500M10.500 3.200a2.300 2.300 0 0 1 0 4.200M12 9.800c1.300.5 2.100 1.600 2.300 3.200", user: "M8 8a2.600 2.600 0 1 0 0-5.200A2.600 2.600 0 0 0 8 8zM3 13.500c.4-2.500 2.400-4 5-4s4.600 1.500 5 4", down: "M4 6.500l4 4 4-4", menu: "M2.500 4.500h11M2.500 8h11M2.500 11.500h11",
 };

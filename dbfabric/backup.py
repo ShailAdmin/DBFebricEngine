@@ -39,8 +39,10 @@ def pack(folder: Path, db: sqlite3.Connection) -> bytes:
             db.backup(copy)
             have = {r[0] for r in copy.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             copy.execute("DELETE FROM sessions")
+            if "links" in have:
+                copy.execute("DELETE FROM links")
             if "emails" in have:
-                copy.execute("DELETE FROM emails WHERE status='waiting'")
+                copy.execute("DELETE FROM emails WHERE status='queued'")
             copy.execute("PRAGMA journal_mode=DELETE")
         finally:
             copy.close()
