@@ -161,6 +161,23 @@ class DynamoConnector(Connector):
     def count(self, schema, table, filters=()) -> int:
         return sum(1 for _ in self._items(table, self._filters(schema, table, list(filters))))
 
+    @contextmanager
+    def lookup(self, table: TableRef, keys: list[str]):
+        actual = dict(self._keys(table.name))
+
+        def find(wanted: list[list]) -> list[tuple]:
+            out = []
+            shaped = [{k: T.to_text(_store(v)) if actual[k] == "S" else _store(v) for k, v in zip(keys, w)} for w in wanted]
+            shaped = list({tuple(sorted((k, str(v)) for k, v in s.items())): s for s in shaped}.values())  # a repeated key is refused
+            for i in range(0, len(shaped), 100):
+                ask = {table.name: {"Keys": shaped[i:i + 100], "ConsistentRead": True}}
+                while ask:
+                    r = self.db.batch_get_item(RequestItems=ask)
+                    out += [tuple(_plain(item).get(c) for c in table.names) for item in r["Responses"].get(table.name, [])]
+                    ask = r.get("UnprocessedKeys")
+            return out
+        yield find
+
     def create_table(self, table: TableRef) -> None:
         keys = [c for c in table.columns if c.pk]
         if not 1 <= len(keys) <= 2:

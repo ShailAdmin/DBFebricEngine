@@ -9,6 +9,7 @@ const KINDS: [string, string][] = [
   ["integer", "Whole number"], ["decimal", "Exact decimal"], ["float", "Floating point"], ["boolean", "Yes or no"], ["string", "Short text"], ["text", "Long text"],
   ["date", "Date"], ["time", "Time"], ["datetime", "Date and time"], ["datetimetz", "Date and time with zone"], ["binary", "Binary"], ["json", "JSON"], ["uuid", "UUID"],
 ];
+const MARKS = new Set(["integer", "decimal", "date", "datetime", "datetimetz"]);
 const q = encodeURIComponent;
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
@@ -34,7 +35,7 @@ function Editor({ conns, saved }: { conns: Connection[]; saved: MigrationFull | 
   const [name, setName] = useState(saved?.name ?? "");
   const [from, setFrom] = useState(saved?.source_id ?? asked);
   const [to, setTo] = useState(saved?.target_id ?? 0);
-  const [spec, setSpec] = useState<MigrationSpec>(saved?.spec ?? { tables: [] });
+  const [spec, setSpec] = useState<MigrationSpec>(saved?.spec ?? { check: "count", tables: [] });
   const [open, setOpen] = useState<string | null>(saved?.spec.tables[0]?.source ?? null);
   const [find, setFind] = useState("");
   const [dirty, setDirty] = useState(false);
@@ -108,6 +109,7 @@ function Editor({ conns, saved }: { conns: Connection[]; saved: MigrationFull | 
           {!!dst.data && dst.data.schemas.length > 1 && <Field label="Schema">{(f) => <Select id={f} value={dstSchema} options={dst.data!.schemas.map((s) => [s, s])} onChange={(e) => change({ ...spec, target_schema: e.target.value, tables: spec.tables.map((t) => ({ ...t, columns: null })) })} />}</Field>}
         </div>
         <Field label="Name">{(f) => <Input id={f} value={name} maxLength={80} placeholder={from && to ? `${label(from)} to ${label(to)}` : "Name this migration"} onChange={(e) => { setName(e.target.value); setDirty(true); }} />}</Field>
+        <Field label="After each run">{(f) => <Select id={f} value={spec.check ?? "none"} options={[["none", "Do not check"], ["count", "Compare row counts"], ["values", "Compare every value"]]} onChange={(e) => change({ ...spec, check: e.target.value as MigrationSpec["check"] })} />}</Field>
       </fieldset>
       {conns.length === 0 && <Notice tone="info">Connect at least one database first.</Notice>}
       {src.error && <Notice>Source: {src.error}</Notice>}
@@ -200,7 +202,7 @@ function Mapping({ table, from, to, srcSchema, dstSchema, targets, onChange }: {
           {(f) => <Select id={f} value={table.mode} options={[["append", "Keep them and add"], ["upsert", "Update or add"], ["replace", "Replace them all"]]} onChange={(e) => {
             const mode = e.target.value as MapTable["mode"];
             const keys = mode === "upsert" && !table.keys.length ? cols.filter((c) => (dstCols ? dstCols.find((d) => d.name === c.target)?.pk : byName(c.source)?.pk)).map((c) => c.target) : table.keys;
-            onChange({ mode, keys });
+            onChange({ mode, keys, ...(mode === "replace" ? { changed: undefined } : {}) });
           }} />}
         </Field>
       </div>
@@ -261,7 +263,21 @@ function Mapping({ table, from, to, srcSchema, dstSchema, targets, onChange }: {
       </div>
       {existing && <p className="small">Drag from a dot on the left to a column on the right, or use the lists on the right.</p>}
 
-      <h3>Only copy some rows</h3>
+      <h3>Which rows to copy</h3>
+      <div className="settings">
+        <Field label="Each run copies" help={table.changed ? `The first run copies everything. Later runs copy rows whose ${table.changed} is higher than last time. Rows deleted in the source stay in the target.` : undefined}>
+          {(f) => <Select id={f} value={table.changed ? "changed" : "all"} options={[["all", "All rows"], ["changed", "Only new or changed rows"]]} onChange={(e) => {
+            const pick = src.data!.filter((c) => MARKS.has(c.type.kind) && !(table.mode === "append" && c.type.kind === "date"));
+            const best = table.mode === "append" ? pick.find((c) => c.pk) : pick.find((c) => /upd|modif|chang/i.test(c.name));
+            onChange({ changed: e.target.value === "all" ? undefined : (best ?? pick[0])?.name, ...(e.target.value !== "all" && table.mode === "replace" ? { mode: "upsert", keys: cols.filter((c) => (dstCols ? dstCols.find((d) => d.name === c.target)?.pk : byName(c.source)?.pk)).map((c) => c.target) } : {}) });
+          }} />}
+        </Field>
+        {table.changed && <Field label="Column that shows what changed" help={table.mode === "append" ? "An ID that goes up with every new row." : "A date and time that is set whenever a row is added or updated."}>
+          {(f) => <Select id={f} value={table.changed} options={src.data!.filter((c) => MARKS.has(c.type.kind)).map((c) => [c.name, c.name])} onChange={(e) => onChange({ changed: e.target.value })} />}</Field>}
+      </div>
+      {!src.data.some((c) => MARKS.has(c.type.kind)) && <p className="small">This table has no number or date column that could show what changed.</p>}
+      {table.changed && table.mode === "append" && <p className="small">Updated rows are not copied again, because rows in the target are only added to. Choose “Update or add” above to keep them up to date.</p>}
+      <h3>Conditions</h3>
       <Filters columns={src.data} value={table.filters} onChange={(filters) => onChange({ filters })} />
     </section>
   );

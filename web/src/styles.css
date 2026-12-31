@@ -154,7 +154,7 @@ dialog::backdrop { background: #1c225080; }
 .ends { display: inline-flex; align-items: center; gap: 8px; font-size: 1rem; }
 .ends i { width: 34px; height: 2px; background: linear-gradient(90deg, var(--source), var(--target)); border-radius: 2px; }
 .ends b { font-weight: 580; } .ends .src { color: var(--source-ink); } .ends .dst { color: var(--target-ink); }
-.route { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.route { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 20px; }
 .route .end { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 10px; }
 .route .src select { border-left: 4px solid var(--source); } .route .dst select { border-left: 4px solid var(--target); }
 
@@ -253,3 +253,12 @@ fieldset:disabled .input, fieldset:disabled select { background: var(--cloth); c
 .events { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 8px 20px; } .events .check, .check.top { align-items: flex-start; } .events input, .check.top input { margin-top: 4px; flex: none; }
 .saverow { grid-column: 1 / -1; display: grid; gap: 14px; justify-items: start; }
 @media (max-width: 620px) { .recipient .pick { flex-wrap: wrap; } .recipient .pick .input { flex-basis: 100%; } }
+
+/* schedule, checks and audit log */
+.plate { display: flex; align-items: center; gap: 14px; background: var(--paper); border: 1px solid var(--line); border-radius: 8px; padding: 14px 20px; }
+.plate > div { flex: 1; min-width: 0; } .plate strong { display: block; color: var(--ink); font-weight: 620; } .plate span { color: var(--soft); font-size: .93rem; }
+.days { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; } .times { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; } .times .input { width: 130px; }
+.checked { color: var(--good); font-size: .93rem; margin-top: 6px; } .run .examples { display: block; margin: 6px 0 0; padding-left: 20px; list-style: disc; color: var(--soft); font-size: .93rem; } .run .examples li { display: list-item; padding: 0; border: 0; background: none; }
+.find { max-width: 420px; }
+.marks .none { margin: 4px 0 10px; } .marks > .btn { margin-top: 12px; }
+@media (max-width: 620px) { .plate { flex-wrap: wrap; } .plate > div { flex-basis: 70%; } }

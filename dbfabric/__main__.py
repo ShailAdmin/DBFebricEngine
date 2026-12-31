@@ -44,6 +44,7 @@ def main() -> None:
             sys.exit("The password needs at least 10 characters.")
         store.run("UPDATE users SET password=? WHERE username=?", security.hash_password(password), args.username)
         store.run("DELETE FROM sessions WHERE user_id=(SELECT id FROM users WHERE username=?)", args.username)
+        store.record("Server command line", "Password reset", args.username)
         print("Password changed. Existing sessions were signed out.")
 
 

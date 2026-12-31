@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from typing import Any, Iterator
@@ -117,6 +118,17 @@ class Connector:
 
     def count(self, schema: str | None, table: str, filters: list[Filter] = ()) -> int:
         raise NotImplementedError
+
+    def highest(self, schema: str | None, table: str, column: str, filters: list[Filter] = ()) -> Any:
+        """The largest value in a column. Stores that cannot look it up read the column."""
+        values = (r[0] for part in self.read(schema, table, [column], filters=filters) for r in part if r[0] is not None)
+        return max(values, default=None)
+
+    @contextmanager
+    def lookup(self, table: TableRef, keys: list[str]) -> Iterator[Callable[[list[list]], list[tuple]]]:
+        """Gives a function that finds rows by their keys, with the columns of `table`."""
+        raise NotImplementedError
+        yield
 
     def query(self, sql: str, params: dict[str, tuple[str, Any]], limit: int, offset: int) -> tuple[list[str], list[tuple]]:
         raise ConnectorError("This database does not accept SQL here.")

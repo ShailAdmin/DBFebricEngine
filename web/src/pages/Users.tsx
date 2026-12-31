@@ -5,7 +5,7 @@ import { Button, Confirm, Copy, Dialog, Field, Input, Loading, Notice, Page, typ
 export const ROLES: { id: Role; label: string; what: string }[] = [
   { id: "reader", label: "Reader", what: "Sees databases, tables, migrations, endpoints and their history. Cannot see rows of data, run or change anything." },
   { id: "maintainer", label: "Maintainer", what: "Also connects databases, runs migrations, and creates endpoints and API keys." },
-  { id: "admin", label: "Admin", what: "Also manages users, roles, single sign-on and email notifications." },
+  { id: "admin", label: "Admin", what: "Also manages users, roles, single sign-on and email notifications, and sees the audit log." },
 ];
 const OPTIONS = ROLES.map((r): [string, string] => [r.id, r.label]);
 

@@ -6,10 +6,11 @@ import json
 import logging
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
+from . import changes, verify
 from . import types as T
 from .connectors import Column, Connector, ConnectorError, Filter, TableRef, explain
 from .pool import Pool
@@ -18,6 +19,10 @@ from .store import Store
 log = logging.getLogger("dbfabric.migrate")
 BATCH = 1000
 MODES = {"append", "replace", "upsert"}
+
+
+def _rows(n: int) -> str:
+    return "1 row is" if n == 1 else f"{n:,} rows are"
 
 
 class Cancelled(Exception):
@@ -34,6 +39,11 @@ class Plan:
     filters: list[Filter]
     read_columns: list[str]
     creates: bool
+    source_keys: list[str] = field(default_factory=list)  # target names of the source's key columns, if all are copied
+    changed: Column | None = None  # copy only rows above the last value of this source column
+    passes: list[list[Filter]] = field(default_factory=list)
+    mark: tuple[str, str | None] | None = None
+    before: int | None = None
     problems: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
@@ -102,6 +112,8 @@ def build_plans(source: Connector, target: Connector, spec: dict, same_connectio
         if match and existing[match]["kind"] == "view":
             plan.problems.append(f"{match} is a view, so rows cannot be written to it.")
         used: set[str] = set()
+        if t.get("changed"):
+            _plan_changes(plan, source, columns, t["changed"])
         # Document and key-value stores take any field, whether or not a sample shows it.
         open_ended = getattr(target, "db", None) is not None
         for c in chosen:
@@ -137,6 +149,9 @@ def build_plans(source: Connector, target: Connector, spec: dict, same_connectio
                 plan.warnings.append(note)
             plan.read_columns.append(src.name)
             plan.ref.columns.append(dst)
+        pairs = {r: c.name for r, c in zip(plan.read_columns, plan.ref.columns)}
+        own = [c.name for c in columns if c.pk]
+        plan.source_keys = [pairs[k] for k in own] if own and all(k in pairs for k in own) else []
         if not plan.ref.columns and not plan.problems:
             plan.problems.append(f"No column of {t['source']} exists in {plan.ref.name}. Map the columns by hand.")
         if match:
@@ -154,6 +169,26 @@ def build_plans(source: Connector, target: Connector, spec: dict, same_connectio
             else:
                 plan.keys = [c.name for c in resolved]
     return plans
+
+
+def _plan_changes(plan: Plan, source: Connector, columns: list[Column], name: str) -> None:
+    col = _similar(columns, name)
+    if col is None:
+        plan.problems.append(f"Column {name}, which shows what changed, is no longer in {plan.source}.")
+    elif col.type["kind"] not in changes.KINDS:
+        plan.problems.append(f"{col.name} cannot show what changed. Pick a whole number, a date, or a date and time that only goes up.")
+    elif plan.mode == "replace":
+        plan.problems.append("Replacing all rows and copying only changed rows do not go together. Choose “Update or add”, or copy all rows.")
+    elif plan.mode == "append" and col.type["kind"] == "date":
+        plan.problems.append(f"{col.name} has no time of day, so rows added later the same day would be missed. Choose “Update or add”.")
+    else:
+        plan.changed = col
+        if plan.mode == "append" and col.type["kind"] in ("datetime", "datetimetz"):
+            plan.warnings.append(f"A row whose {col.name} changes later is added a second time. Choose “Update or add” if rows are updated.")
+        if col.nullable:
+            plan.warnings.append(f"Rows without a value in {col.name} are only copied by the first run.")
+        if not source.can_sort:
+            plan.warnings.append("This source still reads the whole table each time, because it cannot search by that column. Only the changed rows are written.")
 
 
 def group_plans(target: Connector, plans: list[Plan]) -> list[list[Plan]]:
@@ -194,10 +229,18 @@ class Runner:
         self.store, self.pool, self.finished = store, pool, finished
         self.jobs = ThreadPoolExecutor(max_workers=3, thread_name_prefix="migration")
         self.lock = threading.Lock()
-        cut_short = store.all("SELECT id FROM runs WHERE status IN ('queued','running')")
+        self.stopping = False
+        cut_short = store.all("SELECT id, tables FROM runs WHERE status IN ('queued','running')")
         store.run("UPDATE runs SET status='failed', finished=?, error='The app was restarted during this run. Tables marked done are complete.' "
                   "WHERE status IN ('queued','running')", time.time())
         for r in cut_short:
+            tables = json.loads(r["tables"])
+            for t in tables:
+                if t["status"] == "checking":
+                    t["status"] = "done"
+                elif t["status"] != "done":
+                    t.update(status="cancelled", unsure=t["status"] == "saving")  # the save may or may not have reached the target
+            self._save(r["id"], tables)
             self._tell(r["id"])
 
     def _tell(self, rid: int) -> None:
@@ -207,15 +250,21 @@ class Runner:
             except Exception:
                 log.exception("reporting the end of run %s failed", rid)
 
-    def start(self, migration_id: int, actor: str | None = None) -> int:
+    def start(self, migration_id: int, actor: str | None = None, origin: str = "manual", attempt: int = 1, only: list[str] | None = None) -> int:
         with self.lock:
             if self.store.one("SELECT id FROM runs WHERE migration_id=? AND status IN ('queued','running')", migration_id):
                 raise ConnectorError("This migration is already running.")
             row = self.store.one("SELECT * FROM migrations WHERE id=?", migration_id)
             spec = json.loads(row["spec"])
-            tables = [{"source": t["source"], "target": t.get("target") or t["source"], "status": "waiting", "read": 0, "written": 0, "total": None}
+            if only is not None:
+                spec["tables"] = [t for t in spec["tables"] if t["source"] in only]
+                if not spec["tables"]:
+                    raise ConnectorError("The tables to try again are no longer part of this migration.")
+            self.store.run("UPDATE migrations SET retry_at=NULL WHERE id=?", migration_id)
+            tables = [{"source": t["source"], "target": t.get("target") or t["source"], "mode": t.get("mode") or "append", "status": "waiting", "read": 0, "written": 0, "total": None}
                       for t in spec["tables"]]
-            rid = self.store.run("INSERT INTO runs(migration_id, status, created, tables, actor) VALUES (?,?,?,?,?)", migration_id, "queued", time.time(), json.dumps(tables), actor)
+            rid = self.store.run("INSERT INTO runs(migration_id, status, created, tables, actor, origin, attempt) VALUES (?,?,?,?,?,?,?)", migration_id, "queued", time.time(),
+                                 json.dumps(tables), actor, origin, attempt)
         self.jobs.submit(self._run, rid, row, spec, tables)
         return rid
 
@@ -238,6 +287,8 @@ class Runner:
             for cid in (row["source_id"], row["target_id"]):
                 secrets += (self.store.connection(cid) or {}).get("secret_values", [])
             source, target = self.pool.job(row["source_id"]), self.pool.job(row["target_id"])
+            for t in tables:
+                t["atomic"] = target.transactional
             plans = build_plans(source, target, spec, row["source_id"] == row["target_id"])
             bad = [p for p in plans if p.problems]
             if bad:
@@ -258,7 +309,7 @@ class Runner:
             failed = 0
             for group in group_plans(target, plans):
                 try:
-                    self._load(rid, source, target, spec, group, tables)
+                    self._load(rid, row, source, target, spec, group, tables)
                 except Cancelled:
                     raise
                 except Exception as exc:
@@ -276,15 +327,24 @@ class Runner:
                         if target.transactional:
                             state["written"] = 0
                     self._save(rid, tables)
-            status = "failed" if failed == len(plans) else "partial" if failed else "done"
-            self._save(rid, tables, status=status, finished=time.time(), error=f"{failed} of {len(plans)} tables failed." if failed else None)
+            odd = self._check(rid, source, target, spec, plans, tables, secrets)
+            status = "failed" if failed == len(plans) else "partial" if failed else "mismatch" if odd else "done"
+            says = [f"{failed} of {len(plans)} tables failed."] if failed else []
+            if odd:
+                says.append(f"The check after the run found a problem in {odd} of {len(plans)} tables. If other programs write to these databases, their changes show up here too.")
+            self._save(rid, tables, status=status, finished=time.time(), error=" ".join(says) or None)
         except Cancelled:
             for t in tables:
                 if t["status"] in ("waiting", "running", "saving"):
                     if t["status"] != "waiting" and target is not None and target.transactional:
                         t["written"] = 0
                     t["status"] = "cancelled"
-            self._save(rid, tables, status="cancelled", finished=time.time(), error="Stopped by you. Tables marked done are complete.")
+                elif t["status"] == "checking":
+                    t["status"] = "done"
+            if self.stopping:
+                self._save(rid, tables, status="failed", finished=time.time(), error="The app was stopped during this run. Tables marked done are complete.")
+            else:
+                self._save(rid, tables, status="cancelled", finished=time.time(), error="Stopped before it finished. Tables marked done are complete.")
         except Exception as exc:
             if not isinstance(exc, ConnectorError):
                 log.warning("run %s failed", rid, exc_info=True)
@@ -301,13 +361,22 @@ class Runner:
                         log.debug("closing a connector failed", exc_info=True)
             self._tell(rid)
 
-    def _load(self, rid: int, source: Connector, target: Connector, spec: dict, group: list[Plan], tables: list[dict]) -> None:
+    def _load(self, rid: int, row: dict, source: Connector, target: Connector, spec: dict, group: list[Plan], tables: list[dict]) -> None:
         schema = spec.get("source_schema") or source.default_schema()
         for p in group:
+            p.passes = [p.filters]
+            if p.changed:
+                sign = changes.signature(row, spec, next(t for t in spec["tables"] if t["source"] == p.source), p.changed.name)
+                p.passes, bound, note = changes.passes(source, schema, p.source, p.changed, p.filters, p.mode, changes.load(self.store, row["id"], p.source, sign))
+                p.mark = (sign, bound)
+                if note:
+                    tables[p.index]["note"] = note
             try:
-                tables[p.index]["total"] = source.count(schema, p.source, p.filters) if source.supports_sql else None
+                tables[p.index]["total"] = sum(source.count(schema, p.source, f) for f in p.passes) if source.supports_sql else None
             except Exception:
                 tables[p.index]["total"] = None  # only used for the progress bar
+            if spec.get("check") in ("count", "values") and p.mode == "append" and not target.needs_key:
+                p.before = target.count(p.ref.schema, p.ref.name)
         with target.writer() as w:
             for p in reversed(group):
                 if p.mode == "replace":
@@ -320,19 +389,7 @@ class Runner:
                 state["status"] = "running"
                 self._save(rid, tables)
                 saved = time.monotonic()
-                origin = {c.name: c.type["kind"] for c in source.columns(schema, p.source)}
-                kinds = [(c.name, c.type["kind"], c.type.get("length") if c.type["kind"] == "string" else None, origin[r] == "json")
-                         for c, r in zip(p.ref.columns, p.read_columns)]
-                for part in source.read(schema, p.source, p.read_columns, filters=p.filters, batch=BATCH):
-                    rows = []
-                    for offset, raw in enumerate(part):
-                        row = []
-                        for (name, kind, length, from_json), value in zip(kinds, raw):
-                            try:
-                                row.append(T.coerce(value, kind, length, from_json))
-                            except T.ConversionError as exc:
-                                raise ConnectorError(f"Row {state['read'] + offset + 1}, column {name}: {exc}.") from None
-                        rows.append(row)
+                for rows in self._rows(source, schema, p):
                     state["read"] += len(rows)
                     if p.mode == "upsert":
                         w.upsert(p.ref, rows, p.keys)
@@ -348,4 +405,89 @@ class Runner:
                 self._save(rid, tables)
         for p in group:
             tables[p.index]["status"] = "done"
+            if p.mark:
+                changes.save(self.store, row["id"], p.source, *p.mark)
         self._save(rid, tables)
+
+    def _rows(self, source: Connector, schema: str | None, p: Plan) -> Iterator[list[list]]:
+        """The rows of one table as the target should hold them."""
+        origin = {c.name: c.type["kind"] for c in source.columns(schema, p.source)}
+        kinds = [(c.name, c.type["kind"], c.type.get("length") if c.type["kind"] == "string" else None, origin[r] == "json")
+                 for c, r in zip(p.ref.columns, p.read_columns)]
+        done = 0
+        for filters in p.passes:
+            for part in source.read(schema, p.source, p.read_columns, filters=filters, batch=BATCH):
+                rows = []
+                for offset, raw in enumerate(part):
+                    out = []
+                    for (name, kind, length, from_json), value in zip(kinds, raw):
+                        try:
+                            out.append(T.coerce(value, kind, length, from_json))
+                        except T.ConversionError as exc:
+                            raise ConnectorError(f"Row {done + offset + 1}, column {name}: {exc}.") from None
+                    rows.append(out)
+                done += len(rows)
+                yield rows
+
+    def _check(self, rid: int, source: Connector, target: Connector, spec: dict, plans: list[Plan], tables: list[dict], secrets: list[str]) -> int:
+        """Compare the tables that were loaded. Returns how many have a problem."""
+        how = spec.get("check")
+        if how not in ("count", "values"):
+            return 0
+        schema = spec.get("source_schema") or source.default_schema()
+        odd = 0
+        for p in plans:
+            state = tables[p.index]
+            if state["status"] != "done":
+                continue
+            state["status"] = "checking"
+            self._save(rid, tables)
+            self._check_cancel(rid)
+            try:
+                result = self._check_table(rid, source, target, schema, p, state, tables, how)
+            except Cancelled:
+                raise
+            except Exception as exc:
+                log.info("run %s: check failed", rid, exc_info=True)
+                result = {"ok": False, "text": f"The check could not be done: {explain(exc, secrets)}"}
+            state.update(status="done", check=result)
+            odd += not result["ok"]
+            self._save(rid, tables)
+        return odd
+
+    def _check_table(self, rid: int, source: Connector, target: Connector, schema: str | None, p: Plan, state: dict, tables: list[dict], how: str) -> dict:
+        problems, examples = [], []
+        now, there = sum(source.count(schema, p.source, f) for f in p.passes), target.count(p.ref.schema, p.ref.name)
+        if now != state["read"]:
+            problems.append(f"The source now has {now:,} matching rows, and {state['read']:,} were copied.")
+        if p.mode == "upsert" or target.needs_key:  # rows with the same key end up as one
+            if there == 0 < state["read"]:
+                problems.append("The target is empty.")
+        elif there != (expected := (p.before or 0) + state["read"]):
+            problems.append(f"The target has {there:,} rows where {expected:,} were expected.")
+        text = f"{state['read']:,} rows counted in the source, {there:,} in the target."
+        if how == "values":
+            names = p.ref.names
+            own = [c.name for c in target.columns(p.ref.schema, p.ref.name, fresh=True) if c.pk]
+            alone = p.creates or p.mode == "replace"  # every row in the target came from this source
+            keys = own if own and all(k in names for k in own) else p.keys if p.mode == "upsert" else p.source_keys if alone else []
+            if not keys:
+                text += " Values were not compared, because the table has no key that is copied."
+            else:
+                saved = [time.monotonic()]
+
+                def progress(n: int) -> None:
+                    self._check_cancel(rid)
+                    if time.monotonic() - saved[0] > 0.5:
+                        state["checked"] = n
+                        self._save(rid, tables)
+                        saved[0] = time.monotonic()
+                found = verify.compare(self._rows(source, schema, p), target, p.ref, keys, progress)
+                more = "at least " if found["missing"] + found["different"] > verify.MOST else ""
+                if found["missing"]:
+                    problems.append(f"{more}{_rows(found['missing'])} missing from the target.".capitalize())
+                if found["different"]:
+                    problems.append(f"{more}{_rows(found['different'])} different.".capitalize())
+                examples = found["examples"]
+                text = f"All {found['checked']:,} copied rows match in every column."
+        return {"ok": not problems, "text": " ".join(problems) or text, "examples": examples}

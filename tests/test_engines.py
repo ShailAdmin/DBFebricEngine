@@ -7,8 +7,9 @@ from decimal import Decimal
 import pytest
 import sqlalchemy as sa
 
-from dbfabric import serve
-from dbfabric.connectors import Filter
+from dbfabric import serve, verify
+from dbfabric import types as T
+from dbfabric.connectors import Filter, TableRef
 
 ENGINES = ["cockroachdb", "mysql", "mariadb", "mssql", "oracle", "sqlite", "mongodb", "cassandra", "dynamodb"]
 UTC = dt.timezone.utc
@@ -64,8 +65,8 @@ def pair(lab, live, tmp_path, request):
     lab.add("pg", "postgresql", live["postgresql"])
     lab.add(engine, engine, live.get(engine) or {"path": str(tmp_path / "t.db"), "create": True})
     pg, other = lab.pool.get(lab.ids["pg"]), lab.pool.get(lab.ids[engine])
-    kinds = ("bulk",) if "bulk" in request.node.name else ("rt", "back")  # tests may run side by side
-    names = {k: f"{k}_{engine}" for k in kinds}
+    kinds = ("bulk",) if "bulk" in request.node.name else ("inc", "incb") if "changed" in request.node.name else ("rt", "back")  # tests may run side by side
+    names = {k: f"{k}{'e' if 'endpoints' in request.node.name else ''}_{engine}" for k in kinds}
     for n in names.values():
         drop(other, None, n)
         drop(pg, None, n)
@@ -78,13 +79,13 @@ def test_round_trip(pair):
     src, back = n["rt"], n["back"]
     seed(pg, src)
     seed(pg, back)
-    run = lab.migrate("pg", engine, [{"source": src}])
+    run = lab.migrate("pg", engine, [{"source": src}], check="values")
     assert run["status"] == "done", "\n".join([str(run["error"])] + [str(t) for t in run["tables"]])
     assert run["tables"][0]["written"] == 4
     assert other.count(None, src) == 4
 
     # Back into a table with the original types: every value has to survive.
-    run = lab.migrate(engine, "pg", [{"source": src, "target": back, "mode": "replace"}])
+    run = lab.migrate(engine, "pg", [{"source": src, "target": back, "mode": "replace"}], check="values")
     assert run["status"] == "done", "\n".join([str(run["error"])] + [str(t) for t in run["tables"]])
     assert rows(pg, back) == rows(pg, src)
 
@@ -92,10 +93,20 @@ def test_round_trip(pair):
     with pg.engine.begin() as c:
         c.execute(sa.text(f"update {src} set code = 'changed' where id = 1"))
         c.execute(sa.text(f"insert into {src}(id, code) values (50, 'new')"))
-    run = lab.migrate("pg", engine, [{"source": src, "mode": "upsert", "keys": ["id"]}])
+    run = lab.migrate("pg", engine, [{"source": src, "mode": "upsert", "keys": ["id"]}], check="values")
     assert run["status"] == "done", "\n".join([str(run["error"])] + [str(t) for t in run["tables"]])
     got = {int(r[0]): r[1] for part in other.read(None, src, ["id", "code"]) for r in part}
     assert len(got) == 5 and got[1] == "changed" and got[50] == "new" and got[2] == ROWS[1]["code"]
+
+    assert run["tables"][0]["check"]["text"].startswith("All 5")
+
+    # The check notices a changed value and a missing row on every engine.
+    ref = TableRef(None, src, [c for c in other.columns(None, src, fresh=True) if c.name in ("id", "code")])
+    with other.lookup(ref, ["id"]) as find:
+        want = [[T.coerce(v, next(c for c in ref.columns if c.name == "id").type["kind"])] for v in (1, 50, 777)]
+        assert len(find(want)) == 2
+    odd = verify.compare(iter([[[1, "changed"], [50, "other"], [777, "x"]]]), other, TableRef(None, src, sorted(ref.columns, key=lambda c: c.name != "id")), ["id"], lambda n: None)
+    assert (odd["missing"], odd["different"], odd["examples"]) == (1, 1, ["id 777 is missing", "id 50 differs in code"])
 
     # Filters mean the same thing everywhere.
     def ids(*f):
@@ -153,3 +164,60 @@ def test_endpoints(pair):
         assert first["more"] is True and [int(r["id"]) for r in first["rows"]] == [1, 2]
         assert [r["code"] for r in serve.execute(other, sql, {"code": "nulls"})[0]["rows"]] == ["nulls"]
         assert [int(r["id"]) for r in serve.execute(other, sql, {"offset": "2"})[0]["rows"]] == [3]
+
+
+@pytest.mark.parametrize("pair", ENGINES, indirect=True, ids=str)
+def test_only_changed_rows(pair):
+    """Copying what changed works with every engine as the target and as the source."""
+    lab, engine, pg, other, n = pair
+    src, back = n["inc"], n["incb"]
+    seed(pg, src)
+    seed(pg, back)
+    with pg.engine.begin() as c:
+        c.execute(sa.text(f"update {src} set seen = '2024-07-01T07:00:00.123456Z' where id = 3"))
+        c.execute(sa.text(f"delete from {back}"))
+
+    def again(a, b, table, expect):
+        run = lab.migrate(a, b, [table], check="values") if not table.get("mid") else None
+        assert run["status"] == "done", run
+        assert run["tables"][0]["written"] == expect, run
+        return run
+
+    def repeat(run, expect):
+        run = lab.wait(lab.runner.start(run["migration_id"]))
+        assert run["status"] == "done", run
+        assert run["tables"][0]["written"] == expect, run
+        return run
+    out = again("pg", engine, {"source": src, "mode": "upsert", "keys": ["id"], "changed": "seen"}, 4)
+    stamp = "seen" if engine != "dynamodb" else "id"  # DynamoDB keeps dates as text
+    home = again(engine, "pg", {"source": src, "target": back, "mode": "upsert", "keys": ["id"], "changed": stamp}, 4)
+    out, home = repeat(out, 1), repeat(home, 1)  # only the newest row, because of the overlap
+    with pg.engine.begin() as c:
+        c.execute(sa.text(f"insert into {src}(id, code, seen) values ({2**53 + 7}, 'later', '2026-03-01T00:00:00Z')"))
+        c.execute(sa.text(f"update {src} set code = 'edited', seen = '2026-04-01T00:00:00Z' where id = 1"))
+    repeat(out, 3)  # the two changes and the row that was newest before
+    repeat(home, 3 if stamp == "seen" else 2)
+    got = {r[0]: r[1] for part in pg.read(None, back, ["id", "code"]) for r in part}
+    assert got[2**53 + 7] == "later" and len(got) == 5 and (got[1] == "edited" or stamp == "id")
+
+
+OLD_STAMPS = {"mssql": ["DATETIME", "SMALLDATETIME", "DATETIME2(7)", "DATETIMEOFFSET(7)"], "mysql": ["DATETIME", "TIMESTAMP(6)"], "mariadb": ["DATETIME", "TIMESTAMP(6)"], "oracle": ["DATE", "TIMESTAMP(9)", "TIMESTAMP(9) WITH TIME ZONE"]}
+
+
+@pytest.mark.parametrize("engine,kind", [(e, k) for e, kinds in OLD_STAMPS.items() for k in kinds])
+def test_newest_row_is_not_missed(lab, live, engine, kind, tmp_path):
+    """Some date types are finer or coarser than the driver, which must not hide the newest row."""
+    lab.add("a", engine, live[engine])
+    lab.add("b", "sqlite", {"path": str(tmp_path / "b.db"), "create": True})
+    a, b = lab.pool.get(lab.ids["a"]), lab.pool.get(lab.ids["b"])
+    name = "stamp_" + "".join(c for c in kind.lower() if c.isalnum())
+    drop(a, None, name)
+    now = {"mssql": "sysutcdatetime()", "oracle": "systimestamp"}.get(engine, "now(6)")
+    with a.engine.begin() as c:
+        c.execute(sa.text(f"create table {name} (id int primary key, st {kind} not null)"))
+        c.execute(sa.text(f"insert into {name} values (1, {now})"))
+    run = lab.migrate("a", "b", [{"source": name, "mode": "append", "changed": "st"}], check="values")
+    assert run["status"] == "done" and run["tables"][0]["written"] == 1, run
+    run = lab.wait(lab.runner.start(run["migration_id"]))
+    assert run["status"] == "done" and run["tables"][0]["written"] == 0, run
+    assert b.count(None, name) == 1

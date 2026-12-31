@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS calls (id INTEGER PRIMARY KEY, endpoint_id INTEGER NO
 CREATE INDEX IF NOT EXISTS calls_by_endpoint ON calls(endpoint_id, at);
 """
 KEEP_CALLS = 20000
+KEEP_AUDIT = 200000
 
 # Changes made after the first release, applied once each, in order. Never edit an
 # entry that has shipped: installed copies have already run it.
@@ -52,6 +53,18 @@ UPGRADES = [
     CREATE TABLE emails (id INTEGER PRIMARY KEY, created REAL NOT NULL, event TEXT NOT NULL, recipient TEXT NOT NULL, subject TEXT NOT NULL,
       text TEXT NOT NULL, page TEXT NOT NULL, status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, next_try REAL NOT NULL, sent REAL, error TEXT);
     CREATE INDEX emails_waiting ON emails(status, next_try);
+    """,
+    """
+    ALTER TABLE migrations ADD COLUMN schedule TEXT;
+    ALTER TABLE migrations ADD COLUMN next_run REAL;
+    ALTER TABLE migrations ADD COLUMN retry_at REAL;
+    ALTER TABLE migrations ADD COLUMN retry_attempt INTEGER;
+    ALTER TABLE migrations ADD COLUMN retry_tables TEXT;
+    ALTER TABLE runs ADD COLUMN origin TEXT NOT NULL DEFAULT 'manual';
+    ALTER TABLE runs ADD COLUMN attempt INTEGER NOT NULL DEFAULT 1;
+    CREATE TABLE marks (migration_id INTEGER NOT NULL REFERENCES migrations(id) ON DELETE CASCADE, source TEXT NOT NULL, signature TEXT NOT NULL,
+      value TEXT, updated REAL NOT NULL, PRIMARY KEY (migration_id, source));
+    CREATE TABLE audit (id INTEGER PRIMARY KEY, at REAL NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL, detail TEXT NOT NULL, client TEXT NOT NULL);
     """,
 ]
 
@@ -114,6 +127,13 @@ class Store:
             row["secret_values"] = [v for v in secrets.values() if v]
             row["config"] = {**json.loads(row["config"]), **secrets}
         return row
+
+    def record(self, actor: str, action: str, target: str = "", detail: str = "", client: str = "") -> None:
+        """Add a line to the audit log. Nothing in the app can change or remove one."""
+        with self.lock:
+            new = self.run("INSERT INTO audit(at, actor, action, target, detail, client) VALUES (?,?,?,?,?,?)", time.time(), actor[:200], action, target[:300], detail[:500], client)
+            if new % 500 == 0:
+                self.run("DELETE FROM audit WHERE id <= ?", new - KEEP_AUDIT)
 
     def log_call(self, endpoint_id: int, status: int, ms: float, rows: int | None, key: str | None, client: str, error: str | None) -> None:
         with self.lock:

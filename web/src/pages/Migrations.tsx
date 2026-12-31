@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ago, type Connection, del, get, type Migration, type MigrationFull, post, type Run, took, when } from "../api";
 import { Button, Confirm, Empty, Icon, Link, Loading, Notice, Page, Status, go, useCan, useData, useToast } from "../ui";
+import { says, ScheduleDialog } from "./Schedule";
 
 export function Migrations() {
   const can = useCan();
@@ -11,10 +12,10 @@ export function Migrations() {
       {!data && !error && <Loading />}
       {data?.length === 0 && <Empty title="No migrations yet" action={can && <Link to="/migrations/new" className="btn main">Set up a migration</Link>}>Pick a source and a target, choose tables and columns, and run it as often as you like.</Empty>}
       {!!data?.length && <div className="scroll"><table className="list">
-        <thead><tr><th>Name</th><th>From and to</th><th>Tables</th><th>Last run</th></tr></thead>
+        <thead><tr><th>Name</th><th>From and to</th><th>Tables</th><th>Last run</th><th>Next run</th></tr></thead>
         <tbody>{data.map((m) => <tr key={m.id}><td><Link to={`/migrations/${m.id}`} className="strong">{m.name}</Link></td>
           <td><span className="ends"><b className="src">{m.source}</b><i /><b className="dst">{m.target}</b></span></td><td>{m.tables}</td>
-          <td>{m.last_run ? <><Status value={m.last_run.status} /> <span className="small">{ago(m.last_run.created)}</span></> : "Not run yet"}</td></tr>)}</tbody>
+          <td>{m.last_run ? <><Status value={m.last_run.status} /> <span className="small">{ago(m.last_run.created)}</span></> : "Not run yet"}</td><td>{m.retry_at ? `Trying again ${when(m.retry_at)}` : m.next_run ? when(m.next_run) : "Not scheduled"}</td></tr>)}</tbody>
       </table></div>}
     </Page>
   );
@@ -29,10 +30,10 @@ export function MigrationPage({ id }: { id: number }) {
   const [runs, setRuns] = useState<Run[] | null>(null);
   const [shown, setShown] = useState<number | null>(null);
   const [error, setError] = useState("");
-  const [ask, setAsk] = useState<"run" | "drop" | null>(null);
+  const [ask, setAsk] = useState<"run" | "drop" | "schedule" | "over" | null>(null);
   const [busy, setBusy] = useState(false);
   const toast = useToast();
-  const load = () => get<Run[]>(`/migrations/${id}/runs`).then(setRuns, (e: Error) => setError(e.message));
+  const load = () => get<Run[]>(`/migrations/${id}/runs`).then((next) => setRuns((old) => { if (old?.length && next[0]?.id !== old[0].id) setShown(null); return next; }), (e: Error) => setError(e.message));
   const live = !!runs?.some((r) => LIVE.has(r.status));
   useEffect(() => { load(); }, [id]);
   useEffect(() => {
@@ -40,6 +41,13 @@ export function MigrationPage({ id }: { id: number }) {
     const t = setInterval(load, 700);
     return () => clearInterval(t);
   }, [live]);
+  const timed = !!mig.data?.schedule?.on;
+  useEffect(() => { // notice runs that the schedule starts while this page is open
+    if (!timed || live) return;
+    const t = setInterval(() => { load(); mig.reload(); }, 15000);
+    return () => clearInterval(t);
+  }, [timed, live]);
+  useEffect(() => { if (runs && !live) mig.reload(); }, [live]);
   if (mig.error) return <Empty title="This migration is gone" action={<Link to="/migrations" className="btn">See all migrations</Link>}>{mig.error}</Empty>;
   const name = (cid?: number) => conns.data?.find((c) => c.id === cid)?.name ?? "…";
   const m = mig.data;
@@ -65,11 +73,16 @@ export function MigrationPage({ id }: { id: number }) {
         : <Button kind="main" icon="play" busy={busy} onClick={() => (wiped.length ? setAsk("run") : start())}>Run now</Button>}
     </>}>
       {error && <Notice>{error}</Notice>}
+      {m && <section className="plate">
+        <Icon name="clock" /><div><strong>{m.schedule?.on ? says(m.schedule) : "Runs only when someone presses Run now"}</strong>
+          <span>{m.retry_at ? `The last run failed. Trying again at ${when(m.retry_at)}.` : m.next_run ? `Next run ${when(m.next_run)} your time.` : ""}</span></div>
+        {can && <Button onClick={() => setAsk("schedule")}>{m.schedule?.on ? "Change schedule" : "Set a schedule"}</Button>}
+      </section>}
       {!runs && !error && <Loading />}
       {runs?.length === 0 && <Empty title="Ready to run" action={null}>{m?.spec.tables.length} {m?.spec.tables.length === 1 ? "table is" : "tables are"} mapped. Progress for each table shows here once it runs.</Empty>}
       {run && (
         <section className="run">
-          <header><Status value={run.status} /><span>{run.started ? `Started ${when(run.started)}, ${run.finished ? "took" : "running for"} ${took(run)}` : "Waiting to start"}</span></header>
+          <header><Status value={run.status} /><span>{run.started ? `Started ${when(run.started)}, ${run.finished ? "took" : "running for"} ${took(run)}` : "Waiting to start"}{run.origin === "manual" ? run.actor && `. Started by ${run.actor}` : run.origin === "schedule" ? ". Started by the schedule" : `. Try number ${run.attempt} after a failure`}</span></header>
           {run.error && <Notice tone={run.status === "failed" ? "bad" : "warn"}>{run.error}</Notice>}
           <ul>
             {run.tables.map((t, i) => {
@@ -80,6 +93,10 @@ export function MigrationPage({ id }: { id: number }) {
                     <span className="num">{t.written.toLocaleString()}{t.total != null && t.status !== "done" ? ` of ${t.total.toLocaleString()}` : ""} rows</span><Status value={t.status} /></div>
                   <div className={"bar " + t.status + (t.status === "running" && t.total == null ? " unknown" : "")}><i style={{ width: `${part * 100}%` }} /></div>
                   {t.error && <p className="err">{t.error}</p>}
+                  {t.note && <p className="hint">{t.note}</p>}
+                  {t.status === "checking" && !!t.checked && <p className="hint">{t.checked.toLocaleString()} rows compared</p>}
+                  {t.check && <p className={t.check.ok ? "checked" : "err"}>{t.check.text}</p>}
+                  {!!t.check?.examples?.length && <ul className="examples">{t.check.examples.map((x) => <li key={x}>{x}</li>)}</ul>}
                 </li>
               );
             })}
@@ -90,6 +107,13 @@ export function MigrationPage({ id }: { id: number }) {
         <thead><tr><th>Started</th><th>Result</th><th>Took</th><th>Rows</th></tr></thead>
         <tbody>{runs.map((r) => <tr key={r.id} className={r.id === run?.id ? "sel" : ""}><td><button className="linkish" onClick={() => setShown(r.id)}>{when(r.created)}</button></td><td><Status value={r.status} /></td><td>{took(r)}</td>
           <td>{r.tables.reduce((n, t) => n + t.written, 0).toLocaleString()}</td></tr>)}</tbody></table></div></section>}
+      {!!m?.marks.length && <section className="marks"><h2>Copied so far</h2><p className="none">The next run copies rows above these values.</p><div className="scroll"><table className="list tight">
+        <thead><tr><th>Table</th><th>Column</th><th>Up to</th></tr></thead>
+        <tbody>{m.marks.map((k) => <tr key={k.source}><td>{k.source}</td><td>{m.spec.tables.find((t) => t.source === k.source)?.changed ?? "Not used any more"}</td><td>{k.value?.replace("T", " ").slice(0, 19) ?? "Nothing yet"}</td></tr>)}</tbody></table></div>
+        {can && <Button disabled={live} onClick={() => setAsk("over")}>Copy everything again</Button>}</section>}
+      {ask === "schedule" && m && <ScheduleDialog migration={m} onClose={() => setAsk(null)} onSaved={() => { setAsk(null); mig.reload(); }} />}
+      {ask === "over" && <Confirm title="Copy everything again?" action="Forget what was copied" onClose={() => setAsk(null)} onYes={async () => { await post(`/migrations/${id}/start-over`); toast("The next run copies every row"); mig.reload(); }}>
+        <p>The next run copies all rows, not only the changed ones. Tables set to “Keep them and add” would then get the same rows twice.</p></Confirm>}
       {ask === "run" && <Confirm title="Replace the rows in the target?" action="Replace and run" onClose={() => setAsk(null)} onYes={start}>
         <p>All existing rows in <strong>{wiped.join(", ")}</strong> on {name(m?.target_id)} are deleted and replaced by the source rows.</p></Confirm>}
       {ask === "drop" && <Confirm title={`Delete ${m?.name}?`} action="Delete migration" onClose={() => setAsk(null)} onYes={async () => { await del(`/migrations/${id}`); toast("Migration deleted"); go("/migrations"); }}>

@@ -29,7 +29,7 @@ ENDPOINT_QUIET = 3600  # an endpoint that keeps failing is reported once in this
 KEEP = 500
 EVENTS = [
     {"id": "run_done", "label": "A migration finishes"},
-    {"id": "run_failed", "label": "A migration fails, fully or partly"},
+    {"id": "run_failed", "label": "A migration fails, or its check finds a problem"},
     {"id": "run_stopped", "label": "A migration is stopped"},
     {"id": "endpoint_error", "label": "An API endpoint fails (at most one email an hour for each)"},
     {"id": "connections", "label": "A database connection is added, changed or deleted"},
@@ -261,12 +261,13 @@ class Notifier:
         self.emit(event, f"{what}: {name}", [("Changed by", who), ("When", _clock(time.time()))], path)
 
     def run_finished(self, rid: int) -> None:
-        r = self.store.one("SELECT r.*, m.name, s.name AS source, t.name AS target FROM runs r JOIN migrations m ON m.id=r.migration_id "
+        r = self.store.one("SELECT r.*, m.name, m.retry_at, s.name AS source, t.name AS target FROM runs r JOIN migrations m ON m.id=r.migration_id "
                            "JOIN connections s ON s.id=m.source_id JOIN connections t ON t.id=m.target_id WHERE r.id=?", rid)
         if not r:
             return
         details = settings(self.store)["details"]
         event, words, tone = {"done": ("run_done", "finished", "#2c7a4b"), "partial": ("run_failed", "finished with failed tables", "#b7791f"),
+                              "mismatch": ("run_failed", "finished, but the check found a problem", "#b7791f"),
                               "cancelled": ("run_stopped", "was stopped", "#5d6070")}.get(r["status"], ("run_failed", "failed", "#b3362b"))
         states = json.loads(r["tables"])
         facts = [("From", r["source"]), ("To", r["target"]), ("Rows written", f"{sum(t['written'] for t in states):,}")]
@@ -275,11 +276,13 @@ class Notifier:
         facts.append(("Ended", _clock(r["finished"])))
         if r["started"]:
             facts.append(("Took", _length(r["finished"] - r["started"])))
-        if r["error"] and r["status"] in ("failed", "partial"):
+        if r["error"] and r["status"] in ("failed", "partial", "mismatch"):
             facts.append(("Reason", r["error"][:500] if details else "Open the run in DB Fabric to see it."))
+        if r["retry_at"]:
+            facts.append(("Next try", _clock(r["retry_at"])))
         word = {"done": "Done", "failed": "Failed", "cancelled": "Not finished"}
         tables = [(t["source"] if t["source"] == t["target"] else f"{t['source']} to {t['target']}",
-                   f"{word.get(t['status'], 'Not finished')}, {t['written']:,} rows written", (t.get("error") or "")[:300] if details else "") for t in states[:50]]
+                   f"{word.get(t['status'], 'Not finished')}, {t['written']:,} rows written", ((t.get("error") or "")[:300] if details else "") or (t.get("check") or {}).get("text") or t.get("note") or "") for t in states[:50]]
         if len(states) > 50:
             tables.append((f"{len(states) - 50} more tables", "See the run in DB Fabric", ""))
         self.emit(event, f"Migration {r['name']} {words}", facts, f"/migrations/{r['migration_id']}", tables, tone)

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 import logging
 import sqlite3
@@ -17,7 +19,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
-from . import __version__, notify, security, serve, sso
+from . import __version__, notify, schedule, security, serve, sso, verify
 from . import types as T
 from .connectors import BY_ID, ENGINES, ConnectorError, explain, open_connector, secret_names
 from .migrate import Runner, build_plans
@@ -105,7 +107,17 @@ def create_app(store: Store | None = None) -> FastAPI:
     store = store or Store()
     pool = Pool(store)
     mail = notify.Notifier(store)
-    runner = Runner(store, pool, mail.run_finished)
+
+    def run_ended(rid: int) -> None:
+        timer.run_finished(rid)  # first, so that the email can say when the next try is
+        r = store.one("SELECT r.*, m.name FROM runs r JOIN migrations m ON m.id=r.migration_id WHERE r.id=?", rid)
+        if r:
+            words = {"done": "finished", "partial": "finished with failed tables", "mismatch": "finished, check found a problem", "cancelled": "stopped"}.get(r["status"], "failed")
+            store.record(r["actor"] or "Unknown", f"Migration {words}", r["name"], f"{sum(t['written'] for t in json.loads(r['tables'])):,} rows written")
+        mail.run_finished(rid)
+
+    timer = schedule.Scheduler(store, None)
+    runner = timer.runner = Runner(store, pool, run_ended)
     throttle = security.Throttle()
     entra = sso.Entra(store)
     code = security.setup_code(store)
@@ -115,7 +127,10 @@ def create_app(store: Store | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         mail.start()
+        timer.start()
         yield
+        timer.stop()
+        runner.stopping = True
         for r in store.all("SELECT id FROM runs WHERE status IN ('queued','running')"):
             runner.cancel(r["id"])
         runner.jobs.shutdown(wait=True)
@@ -123,7 +138,7 @@ def create_app(store: Store | None = None) -> FastAPI:
         pool.close()
 
     app = FastAPI(title="DB Fabric Engine", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
-    app.state.store, app.state.pool, app.state.runner, app.state.mail = store, pool, runner, mail
+    app.state.store, app.state.pool, app.state.runner, app.state.mail, app.state.timer = store, pool, runner, mail, timer
 
     @app.exception_handler(ConnectorError)
     async def _connector_error(_r: Request, exc: ConnectorError):
@@ -156,7 +171,16 @@ def create_app(store: Store | None = None) -> FastAPI:
         found = security.session_user(store, request.cookies.get(COOKIE))
         if not found:
             raise HTTPException(401, "Please sign in.")
+        found["client"] = address(request)
         return found
+
+    def address(request: Request) -> str:
+        return request.client.host if request.client else ""
+
+    def note(event: str, me: dict, what: str, name: str, path: str, detail: str = "") -> None:
+        """Write a change to the audit log, and email whoever asked to hear about it."""
+        store.record(me["username"], what, name, detail, me["client"])
+        mail.changed(event, me["username"], what, name, path)
 
     def need(role: str):
         def check(request: Request, me: dict = Depends(anyone)) -> dict:
@@ -197,6 +221,7 @@ def create_app(store: Store | None = None) -> FastAPI:
             raise HTTPException(400, "That setup code is not right. The installer printed it, and it is in the setup-code file in the data folder.")
         uid = security.create_user(store, body.username.strip(), body.password, "admin")
         security.setup_code(store)
+        store.record(body.username.strip(), "First account created", client=address(request))
         return signed_in(request, security.open_session(store, uid))
 
     @app.post("/internal/login")
@@ -207,8 +232,10 @@ def create_app(store: Store | None = None) -> FastAPI:
         token = security.login(store, body.username.strip(), body.password)
         if not token:
             throttle.failed(who)
+            store.record(body.username.strip(), "Sign-in refused", client=address(request))
             raise HTTPException(400, "The user name or password is not right.")
         throttle.clear(who)
+        store.record(body.username.strip(), "Signed in", client=address(request))
         return signed_in(request, token)
 
     @app.post("/internal/logout")
@@ -229,6 +256,7 @@ def create_app(store: Store | None = None) -> FastAPI:
             raise HTTPException(400, "Choose a password that differs from the current one.")
         store.run("UPDATE users SET password=?, must_change=0 WHERE id=?", security.hash_password(body.new), me["id"])
         store.run("DELETE FROM sessions WHERE user_id=? AND token<>?", me["id"], security.sha(request.cookies[COOKIE]))
+        store.record(me["username"], "Own password changed", client=me["client"])
         return {"ok": True}
 
     # ---- single sign-on -------------------------------------------------
@@ -254,8 +282,10 @@ def create_app(store: Store | None = None) -> FastAPI:
         try:
             token = entra.finish(dict(request.query_params), request.cookies.get("dbfabric_sso"))
             r = signed_in(request, token, RedirectResponse("/", 303))
+            store.record(security.session_user(store, token)["username"], "Signed in", detail="Microsoft Entra ID", client=address(request))
         except sso.SsoError as exc:
             log.info("single sign-on refused: %s", exc)
+            store.record("Unknown", "Sign-in refused", detail=f"Microsoft Entra ID: {exc}", client=address(request))
             r = back_with(str(exc))
         r.delete_cookie("dbfabric_sso", path="/internal/sso")
         return r
@@ -278,7 +308,7 @@ def create_app(store: Store | None = None) -> FastAPI:
         except sso.SsoError as exc:
             raise HTTPException(400, str(exc)) from None
         store.save_setting(sso.SETTING, c)
-        mail.changed("users", me["username"], "Single sign-on settings saved", "on" if c["enabled"] else "off", "/users")
+        note("users", me, "Single sign-on settings saved", "on" if c["enabled"] else "off", "/users")
         return shown_sso()
 
     # ---- email ----------------------------------------------------------
@@ -293,8 +323,9 @@ def create_app(store: Store | None = None) -> FastAPI:
         return notify.shown(store)
 
     @app.put("/internal/email")
-    def save_email(body: dict[str, Any], _: dict = Depends(admin)):
+    def save_email(body: dict[str, Any], me: dict = Depends(admin)):
         mail.save(email_config(body))
+        store.record(me["username"], "Email settings saved", client=me["client"])
         return notify.shown(store)
 
     @app.post("/internal/email/test")
@@ -310,6 +341,27 @@ def create_app(store: Store | None = None) -> FastAPI:
     @app.get("/internal/email/log")
     def email_log(_: dict = Depends(admin)):
         return mail.recent()
+
+    # ---- audit log ------------------------------------------------------
+    def audit_rows(q: str, before: int | None, limit: int) -> list[dict]:
+        like = "%" + "".join("\\" + c if c in "%_\\" else c for c in q.strip()) + "%"
+        return store.all("SELECT * FROM audit WHERE id<? AND (actor LIKE ? ESCAPE '\\' OR action LIKE ? ESCAPE '\\' OR target LIKE ? ESCAPE '\\' OR detail LIKE ? ESCAPE '\\' OR client LIKE ? ESCAPE '\\') "
+                         "ORDER BY id DESC LIMIT ?", before or 2**62, *[like] * 5, limit)
+
+    @app.get("/internal/audit")
+    def audit(q: str = "", before: int | None = None, _: dict = Depends(admin)):
+        return audit_rows(q, before, 100)
+
+    @app.get("/internal/audit/file")
+    def audit_file(q: str = "", _: dict = Depends(admin)):
+        out = io.StringIO()
+        w = csv.writer(out)
+        w.writerow(["When (UTC)", "Who", "What", "Name", "Detail", "From address"])
+        for r in audit_rows(q, None, 10**9):
+            cells = [r["actor"], r["action"], r["target"], r["detail"], r["client"]]
+            # A cell that starts like a formula would run in a spreadsheet.
+            w.writerow([time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(r["at"])), *("'" + c if c[:1] in ("=", "+", "-", "@", "\t", "\r") else c for c in cells)])
+        return Response("\ufeff" + out.getvalue(), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": 'attachment; filename="dbfabric-audit.csv"'})
 
     # ---- users ----------------------------------------------------------
     @app.get("/internal/users")
@@ -331,7 +383,7 @@ def create_app(store: Store | None = None) -> FastAPI:
             uid = security.create_user(store, body.username.strip(), password, body.role, must_change=True)
         except sqlite3.IntegrityError:
             raise HTTPException(409, f"There is already an account called “{body.username.strip()}”.") from None
-        mail.changed("users", me["username"], f"User added as {body.role}", body.username.strip(), "/users")
+        note("users", me, f"User added as {body.role}", body.username.strip(), "/users")
         return {"id": uid, "password": password}
 
     @app.put("/internal/users/{uid}")
@@ -344,12 +396,12 @@ def create_app(store: Store | None = None) -> FastAPI:
                 if is_key_admin(row):
                     keep_an_admin(uid)
                 store.run("UPDATE users SET role=? WHERE id=?", body.role, uid)
-                mail.changed("users", me["username"], f"Role changed from {row['role']} to {body.role}", row["username"], "/users")
+                note("users", me, f"Role changed from {row['role']} to {body.role}", row["username"], "/users")
             if body.disabled is not None and body.disabled != bool(row["disabled"]):
                 if body.disabled and is_key_admin(row):
                     keep_an_admin(uid)
                 store.run("UPDATE users SET disabled=? WHERE id=?", int(body.disabled), uid)
-                mail.changed("users", me["username"], "User turned off" if body.disabled else "User turned on", row["username"], "/users")
+                note("users", me, "User turned off" if body.disabled else "User turned on", row["username"], "/users")
                 store.run("DELETE FROM sessions WHERE user_id=?", uid)
         return {"ok": True}
 
@@ -363,7 +415,7 @@ def create_app(store: Store | None = None) -> FastAPI:
         password = security.temporary_password()
         store.run("UPDATE users SET password=?, must_change=1 WHERE id=?", security.hash_password(password), uid)
         store.run("DELETE FROM sessions WHERE user_id=?", uid)
-        mail.changed("users", me["username"], "Password reset", row["username"], "/users")
+        note("users", me, "Password reset", row["username"], "/users")
         return {"password": password}
 
     @app.delete("/internal/users/{uid}")
@@ -375,7 +427,7 @@ def create_app(store: Store | None = None) -> FastAPI:
             if is_key_admin(row):
                 keep_an_admin(uid)
             store.run("DELETE FROM users WHERE id=?", uid)
-            mail.changed("users", me["username"], "User deleted", row["username"], "/users")
+            note("users", me, "User deleted", row["username"], "/users")
         return {"ok": True}
 
     # ---- connections ----------------------------------------------------
@@ -458,7 +510,11 @@ def create_app(store: Store | None = None) -> FastAPI:
         saved = existing("connections", cid, "connection") if cid else None
         plain, secret = check_config(body, saved)
         ok, message = probe(body.engine, {**plain, **secret}, list(secret.values()))
-        now = time.time()
+        now, what_changed = time.time(), BY_ID[body.engine]["label"]
+        if saved:  # names only, never the values
+            old = {"name": saved["name"], "engine": saved["engine"], **json.loads(saved["config"]), **json.loads(store.fernet.decrypt(saved["secrets"]))}
+            new = {"name": body.name.strip(), "engine": body.engine, **plain, **secret}
+            what_changed = "Changed: " + (", ".join(sorted(k for k in old.keys() | new.keys() if old.get(k) != new.get(k))) or "nothing")
         values = (body.name.strip(), body.engine, json.dumps(plain), store.seal(secret), now, now, int(ok), message)
         try:
             if cid:
@@ -468,7 +524,7 @@ def create_app(store: Store | None = None) -> FastAPI:
                 cid = store.run("INSERT INTO connections(name, engine, config, secrets, updated, checked, ok, message, created) VALUES (?,?,?,?,?,?,?,?,?)", *values, now)
         except sqlite3.IntegrityError:
             raise HTTPException(409, f"Another connection is already called “{body.name}”.") from None
-        mail.changed("connections", me["username"], "Database connection changed" if saved else "Database connection added", body.name.strip(), f"/databases/{cid}")
+        note("connections", me, "Database connection changed" if saved else "Database connection added", body.name.strip(), f"/databases/{cid}", what_changed)
         return public(existing("connections", cid, "connection"))
 
     @app.post("/internal/connections")
@@ -496,7 +552,7 @@ def create_app(store: Store | None = None) -> FastAPI:
             raise HTTPException(409, f"Still used by {', '.join(used[:5])}. Delete or change those first.")
         store.run("DELETE FROM connections WHERE id=?", cid)
         pool.drop(cid)
-        mail.changed("connections", me["username"], "Database connection deleted", row["name"], "/databases")
+        note("connections", me, "Database connection deleted", row["name"], "/databases")
         return {"ok": True}
 
     def reach(cid: int, fn):
@@ -535,12 +591,18 @@ def create_app(store: Store | None = None) -> FastAPI:
     def last_run(mid: int) -> dict | None:
         return store.one("SELECT id, status, created, started, finished, error FROM runs WHERE migration_id=? ORDER BY id DESC LIMIT 1", mid)
 
+    def tidy(m: dict) -> None:
+        m["schedule"] = json.loads(m["schedule"]) if m["schedule"] else None
+        m.pop("retry_tables")
+        m.pop("retry_attempt")
+
     @app.get("/internal/migrations")
     def migrations(_: dict = Depends(user)):
         out = store.all("SELECT m.*, s.name AS source, t.name AS target FROM migrations m JOIN connections s ON s.id=m.source_id "
                         "JOIN connections t ON t.id=m.target_id ORDER BY m.name COLLATE NOCASE")
         for m in out:
             m["tables"] = len(json.loads(m.pop("spec")).get("tables") or [])
+            tidy(m)
             m["last_run"] = last_run(m["id"])
         return out
 
@@ -549,6 +611,8 @@ def create_app(store: Store | None = None) -> FastAPI:
         m = existing("migrations", mid, "migration")
         m["spec"] = json.loads(m["spec"])
         m["last_run"] = last_run(mid)
+        m["marks"] = store.all("SELECT source, value, updated FROM marks WHERE migration_id=? ORDER BY source", mid)
+        tidy(m)
         return m
 
     def save_migration(body: MigrationIn, mid: int | None, me: dict) -> dict:
@@ -556,6 +620,8 @@ def create_app(store: Store | None = None) -> FastAPI:
             existing("connections", cid, "connection")
         if not body.spec.get("tables"):
             raise HTTPException(400, "Pick at least one table to move.")
+        if (body.spec.get("check") or "none") not in verify.MODES:
+            raise HTTPException(400, "Unknown kind of check.")
         now, old = time.time(), mid
         values = (body.name.strip(), body.source_id, body.target_id, json.dumps(body.spec), now)
         try:
@@ -566,7 +632,7 @@ def create_app(store: Store | None = None) -> FastAPI:
                 mid = store.run("INSERT INTO migrations(name, source_id, target_id, spec, updated, created) VALUES (?,?,?,?,?,?)", *values, now)
         except sqlite3.IntegrityError:
             raise HTTPException(409, f"Another migration is already called “{body.name}”.") from None
-        mail.changed("migrations", me["username"], "Migration changed" if old else "Migration created", body.name.strip(), f"/migrations/{mid}")
+        note("migrations", me, "Migration changed" if old else "Migration created", body.name.strip(), f"/migrations/{mid}")
         return migration(mid)
 
     @app.post("/internal/migrations")
@@ -583,7 +649,7 @@ def create_app(store: Store | None = None) -> FastAPI:
         if store.one("SELECT id FROM runs WHERE migration_id=? AND status IN ('queued','running')", mid):
             raise HTTPException(409, "This migration is running. Stop it first.")
         store.run("DELETE FROM migrations WHERE id=?", mid)
-        mail.changed("migrations", me["username"], "Migration deleted", row["name"], "/migrations")
+        note("migrations", me, "Migration deleted", row["name"], "/migrations")
         return {"ok": True}
 
     @app.post("/internal/migrations/check")
@@ -597,18 +663,44 @@ def create_app(store: Store | None = None) -> FastAPI:
     @app.post("/internal/migrations/{mid}/run")
     def run_migration(mid: int, me: dict = Depends(user)):
         existing("migrations", mid, "migration")
-        return {"id": runner.start(mid, me["username"])}
+        rid = runner.start(mid, me["username"])
+        store.record(me["username"], "Migration started", migration(mid)["name"], client=me["client"])
+        return {"id": rid}
+
+    @app.put("/internal/migrations/{mid}/schedule")
+    def save_schedule(mid: int, body: dict[str, Any], me: dict = Depends(user)):
+        row = existing("migrations", mid, "migration")
+        s = schedule.validate(body)
+        timer.save(mid, s)
+        note("migrations", me, "Schedule changed" if s["on"] else "Schedule turned off", row["name"], f"/migrations/{mid}", schedule.describe(s))
+        return migration(mid)
+
+    @app.post("/internal/migrations/{mid}/start-over")
+    def start_over(mid: int, me: dict = Depends(user)):
+        """Forget what was copied before, so that the next run copies every row again."""
+        row = existing("migrations", mid, "migration")
+        if store.one("SELECT id FROM runs WHERE migration_id=? AND status IN ('queued','running')", mid):
+            raise HTTPException(409, "This migration is running. Wait until it ends.")
+        store.run("DELETE FROM marks WHERE migration_id=?", mid)
+        note("migrations", me, "Migration set to copy everything again", row["name"], f"/migrations/{mid}")
+        return migration(mid)
 
     @app.get("/internal/migrations/{mid}/runs")
-    def runs(mid: int, _: dict = Depends(user)):
+    def runs(mid: int, me: dict = Depends(user)):
         out = store.all("SELECT * FROM runs WHERE migration_id=? ORDER BY id DESC LIMIT 50", mid)
         for r in out:
             r["tables"] = json.loads(r["tables"])
+            if not security.allows(me["role"], "maintainer"):
+                for t in r["tables"]:
+                    if t.get("check"):
+                        t["check"].pop("examples", None)  # these name rows of data
         return out
 
     @app.post("/internal/runs/{rid}/stop")
-    def stop_run(rid: int, _: dict = Depends(user)):
+    def stop_run(rid: int, me: dict = Depends(user)):
         runner.cancel(rid)
+        row = store.one("SELECT m.name FROM runs r JOIN migrations m ON m.id=r.migration_id WHERE r.id=?", rid)
+        store.record(me["username"], "Migration told to stop", row["name"] if row else "", client=me["client"])
         return {"ok": True}
 
     # ---- endpoints ------------------------------------------------------
@@ -655,7 +747,7 @@ def create_app(store: Store | None = None) -> FastAPI:
         else:
             eid = store.run("INSERT INTO endpoints(name, method, path, connection_id, enabled, spec, updated, created) VALUES (?,?,?,?,?,?,?,?)", *values, now)
         routes["router"] = None
-        mail.changed("endpoints", me["username"], "API endpoint changed" if old else "API endpoint created", f"{body.name.strip()} ({body.method} /api{body.path})", f"/endpoints/{eid}")
+        note("endpoints", me, "API endpoint changed" if old else "API endpoint created", f"{body.name.strip()} ({body.method} /api{body.path})", f"/endpoints/{eid}")
         return endpoint(eid)
 
     @app.post("/internal/endpoints")
@@ -670,7 +762,7 @@ def create_app(store: Store | None = None) -> FastAPI:
     def drop_endpoint(eid: int, me: dict = Depends(user)):
         row = existing("endpoints", eid, "endpoint")
         store.run("DELETE FROM endpoints WHERE id=?", eid)
-        mail.changed("endpoints", me["username"], "API endpoint deleted", f"{row['name']} ({row['method']} /api{row['path']})", "/endpoints")
+        note("endpoints", me, "API endpoint deleted", f"{row['name']} ({row['method']} /api{row['path']})", "/endpoints")
         routes["router"] = None
         return {"ok": True}
 
@@ -711,14 +803,14 @@ def create_app(store: Store | None = None) -> FastAPI:
         key, prefix, digest = security.new_api_key()
         kid = store.run("INSERT INTO api_keys(name, prefix, hash, endpoints, created) VALUES (?,?,?,?,?)", body.name.strip(), prefix, digest,
                         json.dumps(body.endpoints) if body.endpoints is not None else None, time.time())
-        mail.changed("keys", me["username"], "API key created", body.name.strip(), "/keys")
+        note("keys", me, "API key created", body.name.strip(), "/keys")
         return {"id": kid, "key": key}
 
     @app.delete("/internal/keys/{kid}")
     def drop_key(kid: int, me: dict = Depends(user)):
         row = existing("api_keys", kid, "key")
         store.run("DELETE FROM api_keys WHERE id=?", kid)
-        mail.changed("keys", me["username"], "API key revoked", row["name"], "/keys")
+        note("keys", me, "API key revoked", row["name"], "/keys")
         return {"ok": True}
 
     # ---- the public API -------------------------------------------------

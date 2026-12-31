@@ -76,8 +76,11 @@ class SqlConnector(Connector):
             options.setdefault("max_overflow", 15)
             options.setdefault("pool_recycle", 1800)
             options.setdefault("pool_pre_ping", True)
-        else:
+        elif driver == "sqlite":
             options["poolclass"] = NullPool
+        else:
+            # Keep one connection between steps. Opening one for each makes some servers refuse.
+            options.update(pool_size=1, max_overflow=10, pool_pre_ping=True)
         self.engine = sa.create_engine(url, **options)
         event.listen(self.engine, "connect", self._on_connect)
 
@@ -360,6 +363,11 @@ class SqlConnector(Connector):
                 if self.driver == "sqlite":
                     kind = next(c.type["kind"] for c in self.columns(schema, table) if c.name == f.column)
                     value = _sqlite_literal(value, kind)
+                    if kind in ("datetime", "datetimetz"):  # both 2024-01-01 10:00 and 2024-01-01T10:00 are in use
+                        col = sa.func.replace(col, "T", " ")
+                elif self.driver == "oracle" and hasattr(value, "hour") and hasattr(value, "year"):
+                    # The driver sends dates without their fractions of a second. The session runs in UTC.
+                    value = sa.func.to_timestamp(value.replace(tzinfo=None).isoformat(" ", "microseconds"), "YYYY-MM-DD HH24:MI:SS.FF6")
                 out.append({"eq": col.__eq__, "ne": col.__ne__, "gt": col.__gt__, "gte": col.__ge__,
                             "lt": col.__lt__, "lte": col.__le__}[f.op](value))
         return out
@@ -398,13 +406,48 @@ class SqlConnector(Connector):
         with self.engine.connect() as conn:
             if self.purpose == "job" and self.driver == "postgresql":
                 conn = conn.execution_options(isolation_level="REPEATABLE READ")
-            result = conn.execution_options(stream_results=True, max_row_buffer=batch).execute(stmt)
-            kinds = {c.name: c.type["kind"] for c in self.columns(schema, table)}
-            # These drivers hand JSON over as text; the others decode it.
-            decode = [i for i, n in enumerate(columns) if kinds[n] == "json"] if self.driver in ("mysql", "mariadb", "sqlite", "snowflake") else []
-            for part in result.partitions(batch):
-                rows = [_decode(tuple(r), decode) for r in part] if decode else [tuple(r) for r in part]
-                yield [_from_sqlite(r, columns, kinds) for r in rows] if self.driver == "sqlite" else rows
+            yield from self._fetch(conn, stmt, schema, table, columns, batch)
+
+    def _fetch(self, conn, stmt, schema, table, columns: list[str], batch: int) -> Iterator[list[tuple]]:
+        result = conn.execution_options(stream_results=True, max_row_buffer=batch).execute(stmt)
+        kinds = {c.name: c.type["kind"] for c in self.columns(schema, table)}
+        # These drivers hand JSON over as text; the others decode it.
+        decode = [i for i, n in enumerate(columns) if kinds[n] == "json"] if self.driver in ("mysql", "mariadb", "sqlite", "snowflake") else []
+        for part in result.partitions(batch):
+            rows = [_decode(tuple(r), decode) for r in part] if decode else [tuple(r) for r in part]
+            yield [_from_sqlite(r, columns, kinds) for r in rows] if self.driver == "sqlite" else rows
+
+    def highest(self, schema, table, column, filters=()):
+        what = sa.column(column)
+        if self.driver == "sqlite" and self._is_stamp(schema, table, column):
+            what = sa.func.replace(what, "T", " ")
+        stmt = sa.select(sa.func.max(what)).select_from(self._from(schema, table))
+        for clause in self._where(schema, table, filters):
+            stmt = stmt.where(clause)
+        with self.engine.connect() as conn:
+            return conn.execute(stmt).scalar()
+
+    def _is_stamp(self, schema, table, column: str) -> bool:
+        return any(c.name == column and c.type["kind"] in ("datetime", "datetimetz") for c in self.columns(schema, table))
+
+    @contextmanager
+    def lookup(self, table: TableRef, keys: list[str]):
+        with self.engine.connect() as conn:
+            writer = SqlWriter(self, conn)
+            typed = writer._table(table)
+            cols = [sa.column(k, type_=typed.c[k].type) for k in keys]
+            base = sa.select(*self._select_list(table.schema, table.name, table.names)).select_from(self._from(table.schema, table.name))
+
+            def find(wanted: list[list]) -> list[tuple]:
+                out = []
+                wanted = writer._adapt(wanted)
+                for i in range(0, len(wanted), 200):
+                    chunk = wanted[i:i + 200]
+                    clause = cols[0].in_([w[0] for w in chunk]) if len(cols) == 1 else sa.or_(*[sa.and_(*[c == v for c, v in zip(cols, w)]) for w in chunk])
+                    for part in self._fetch(conn, base.where(clause), table.schema, table.name, table.names, 1000):
+                        out += part
+                return out
+            yield find
 
     def count(self, schema, table, filters=()) -> int:
         stmt = sa.select(sa.func.count()).select_from(self._from(schema, table))
@@ -665,7 +708,7 @@ def _sqlite_literal(value: Any, kind: str) -> Any:
     """SQLite keeps dates as text and decimals as numbers."""
     if kind == "decimal":
         return float(value)
-    if kind == "datetime":
+    if kind in ("datetime", "datetimetz"):
         return value.isoformat(" ")
     if kind in ("date", "time"):
         return value.isoformat()

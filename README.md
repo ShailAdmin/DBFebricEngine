@@ -54,7 +54,7 @@ An admin adds people under **Users and sign-in**. Each new user gets a temporary
 | See databases, tables, migrations, endpoints and their history | Yes | Yes | Yes |
 | See rows of data and database sign-in details (never passwords) | No | Yes | Yes |
 | Connect databases, run migrations, create endpoints and API keys | No | Yes | Yes |
-| Manage users, roles, single sign-on and email notifications | No | No | Yes |
+| Manage users, roles, single sign-on and email notifications, and see the audit log | No | No | Yes |
 
 Role changes and turned-off accounts take effect at once. API keys belong to the app, not to a person, so they keep working when a user leaves. The app always keeps at least one admin who signs in with a password.
 
@@ -92,6 +92,10 @@ Microsoft is phasing out signing in to its mail server with a password, so use t
 
 That permission lets the app send as any mailbox in your company. To limit it to one, skip step 2 and use [role based access control for applications](https://learn.microsoft.com/exchange/permissions-exo/application-rbac) in Exchange Online with the role `Application Mail.Send`.
 
+## Audit log
+
+**Audit log** lists who signed in, was refused, changed something or ran a migration, with the time and the address they came from. The app has no way to edit or delete a line, and keeps the newest 200,000. Someone with root access to the VM can still change the file it is stored in. You can search it and download it as CSV.
+
 ## Back up
 
 Everything the app stores is in `/var/lib/dbfabric`. Back up the whole folder and keep the copy safe: `secret.key` unlocks the saved database passwords.
@@ -106,6 +110,25 @@ Everything the app stores is in `/var/lib/dbfabric`. Back up the whole folder an
 - Oracle treats empty text as no value, so empty strings arrive as NULL there.
 - Redshift results are read into memory first by its driver. Use a row condition to copy very large Redshift tables in parts.
 - DynamoDB and MongoDB have no fixed columns. The app looks at the first 200 records to list them.
+
+### Schedules
+
+- A migration can run every few minutes or hours, or on chosen days and times in a chosen time zone.
+- If a scheduled run fails, only the tables that failed are tried again, as often as you choose. Rows are never added twice: if a target without transactions already received some of them, the run says so and is left for you to look at.
+- If a run is still going when the next one is due, the next one is skipped. If the app was off, a missed run starts once when it is back.
+
+### Copying only what changed
+
+- Pick a column that only goes up: an ID for tables that only grow, or a last-updated date and time for tables whose rows change. The app remembers the highest value it has copied.
+- With **Update or add**, each run goes back five minutes, so rows saved late by a slow transaction are not missed. That is why a run with no changes can still write a few rows. With **Keep them and add** there is no such safety, so use an ID there.
+- Rows deleted in the source stay in the target. Rows whose column is empty are copied only by the first run. Rows dated more than a day ahead wait until their time comes.
+- Changing the table's source, target, column or conditions starts from the beginning. **Copy everything again** does the same.
+
+### Checking after a run
+
+- **Compare row counts** counts both sides. **Compare every value** also looks up every copied row in the target by its key and compares all columns, which takes about as long as another copy.
+- Differences the target's column type cannot store, such as fractions of a second, are not reported. Tables without a key are only counted.
+- If other programs write to either database at the same time, their changes are reported too.
 
 ## How endpoints behave
 

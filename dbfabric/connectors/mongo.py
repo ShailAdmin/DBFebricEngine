@@ -154,6 +154,22 @@ class MongoConnector(Connector):
     def count(self, schema, table, filters=()) -> int:
         return self.db[table].count_documents(self._query(schema, table, list(filters)))
 
+    def highest(self, schema, table, column, filters=()):
+        for part in self.read(schema, table, [column], filters=filters, order=[(column, True)], limit=1):
+            return part[0][0]
+        return None
+
+    @contextmanager
+    def lookup(self, table: TableRef, keys: list[str]):
+        def find(wanted: list[list]) -> list[tuple]:
+            if len(keys) == 1:
+                query: dict = {keys[0]: {"$in": [_store(w[0]) for w in wanted]}}
+            else:
+                query = {"$or": [{k: _store(v) for k, v in zip(keys, w)} for w in wanted]}
+            fields = {c: 1 for c in table.names} | ({} if "_id" in table.names else {"_id": 0})
+            return [tuple(_plain(d.get(c)) for c in table.names) for d in self.db[table.name].find(query, fields)]
+        yield find
+
     def create_table(self, table: TableRef) -> None:
         self.db.create_collection(table.name)
         self._column_cache.pop((table.schema, table.name), None)

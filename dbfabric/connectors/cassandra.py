@@ -153,6 +153,18 @@ class CassandraConnector(Connector):
         key = self._meta(schema, table).primary_key[0].name
         return sum(1 for _ in self._rows(schema, table, [key], list(filters), 5000))
 
+    @contextmanager
+    def lookup(self, table: TableRef, keys: list[str]):
+        stmt = self.session.prepare(f"SELECT {', '.join(map(_q, table.names))} FROM {_q(table.schema or self.default_schema())}.{_q(table.name)} "
+                                    f"WHERE {' AND '.join(f'{_q(k)} = ?' for k in keys)}")
+        only = TableRef(table.schema, table.name, [next(c for c in table.columns if c.name == k) for k in keys])
+        shape = CassandraWriter(self)._shape
+
+        def find(wanted: list[list]) -> list[tuple]:
+            found = execute_concurrent_with_args(self.session, stmt, [shape(only, w) for w in wanted], concurrency=64)
+            return [tuple(_plain(v) for v in row) for _, result in found for row in result]
+        yield find
+
     def create_table(self, table: TableRef) -> None:
         keys = [c.name for c in table.columns if c.pk]
         if not keys:
