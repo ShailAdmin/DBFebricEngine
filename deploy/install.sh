@@ -77,7 +77,7 @@ fi
 CODE="$(cd "$APP" && DBFABRIC_DATA=$DATA runuser -u dbfabric -- venv/bin/python -m dbfabric setup-code)"
 IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
 echo
-echo "DB Fabric Engine is installed."
+echo "DB Fabric Engine by Info Solution Pvt Ltd is installed."
 echo "Open:       http://${IP:-SERVER-ADDRESS}:$DBFABRIC_PORT"
 echo "Setup code: $CODE"
 echo

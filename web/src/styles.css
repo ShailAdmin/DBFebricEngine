@@ -282,3 +282,7 @@ dialog .panel.narrow { border: 0; padding: 0; max-width: none; }
 @media (max-width: 1180px) { .profile { grid-template-columns: minmax(0, 1fr); } }
 .list td.wrap { min-width: 130px; } .users .select { width: 126px; } .list.users :is(td, th) { padding-inline: 10px; } .list.users :is(td, th):first-child { padding-left: 16px; } .users .btn.quiet { padding-inline: 7px; }
 @media (max-width: 1180px) { .profile > :last-child { order: -1; } }
+
+/* company name */
+.brand span { display: grid; line-height: 1.25; } .brand small { font-size: .8rem; font-weight: 450; color: #cdd2ee; } .signin footer { margin-top: 12px; }
+@media (max-width: 900px) { .shell { grid-template-rows: auto 1fr; } }

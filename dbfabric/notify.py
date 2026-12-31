@@ -17,7 +17,7 @@ from urllib.parse import quote, urlsplit
 
 import requests
 
-from . import sso
+from . import COMPANY, sso
 from .store import Store
 
 log = logging.getLogger("dbfabric.notify")
@@ -204,7 +204,7 @@ def compose(title: str, facts: list[tuple[str, str]], tables: list[tuple[str, st
         lines += ["", "Tables"] + [f"- {name}: {state}" + (f". {note}" if note else "") for name, state, note in tables]
     if link:
         lines += ["", f"Open in DB Fabric: {link}"]
-    lines += ["", "An admin chooses who gets these emails, under Notifications in DB Fabric."]
+    lines += ["", "An admin chooses who gets these emails, under Notifications in DB Fabric.", "", COMPANY]
     e = html.escape
     cell = "padding:6px 16px 6px 0;vertical-align:top;"
     rows = "".join(f'<tr><td style="{cell}color:#5d6070;white-space:nowrap">{e(k)}</td><td style="{cell}">{e(v)}</td></tr>' for k, v in facts)
@@ -215,7 +215,7 @@ def compose(title: str, facts: list[tuple[str, str]], tables: list[tuple[str, st
             f'<table style="border-collapse:collapse;font-size:15px">{rows}</table>'
             + (f'<table style="border-collapse:collapse;font-size:15px;margin-top:20px;width:100%">{more}</table>' if more else "")
             + (f'<p style="margin:24px 0"><a href="{e(link)}" style="color:#3d3f8f;font-weight:600">Open in DB Fabric</a></p>' if link else "")
-            + '<p style="color:#5d6070;font-size:13px;margin-top:24px">An admin chooses who gets these emails, under Notifications in DB Fabric.</p></div>')
+            + '<p style="color:#5d6070;font-size:13px;margin-top:24px">An admin chooses who gets these emails, under Notifications in DB Fabric.<br>' + e(COMPANY) + "</p></div>")
     return "\n".join(lines) + "\n", page
 
 

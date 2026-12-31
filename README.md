@@ -1,5 +1,7 @@
 # DB Fabric Engine
 
+Info Solution Pvt Ltd
+
 A self-hosted web app for a Linux VM that does two things:
 
 1. **Migrations.** Copy data between databases, including between different engines. You choose the tables, the columns, the target names and types, and which rows.

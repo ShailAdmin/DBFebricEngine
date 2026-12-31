@@ -241,3 +241,10 @@ def test_stopping_a_run_saves_nothing(client, tmp_path):
     run = finish(client, mid)
     assert run["status"] == "cancelled" and run["tables"][0]["written"] == 0
     assert sqlite3.connect(out).execute("select count(*) from n").fetchone() == (0,)
+
+
+def test_company_name_is_shown(client):
+    from dbfabric import COMPANY, notify
+    assert COMPANY == "Info Solution Pvt Ltd" and client.get("/internal/session").json()["company"] == COMPANY
+    assert client.get("/docs/openapi.json").json()["info"]["contact"]["name"] == COMPANY
+    assert all(COMPANY in part for part in notify.compose("Title", []))

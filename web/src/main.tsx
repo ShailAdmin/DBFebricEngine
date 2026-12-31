@@ -18,7 +18,7 @@ import { Users } from "./pages/Users";
 import "./styles.css";
 import { Empty, go, Icon, Link, Loading, Notice, type Role, RoleCtx, Toasts, usePath } from "./ui";
 
-export type Session = { user: string | null; name: string | null; role: Role | null; source: "local" | "entra" | null; must_change: boolean; sso: boolean; setup: boolean; version: string };
+export type Session = { user: string | null; name: string | null; role: Role | null; source: "local" | "entra" | null; must_change: boolean; sso: boolean; setup: boolean; version: string; company: string };
 
 const NAV: [string, string, string][] = [
   ["/", "Overview", "home"], ["/databases", "Databases", "database"], ["/migrations", "Migrations", "move"],
@@ -50,6 +50,7 @@ function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [error, setError] = useState("");
   const [open, setOpen] = useState(false);
+  useEffect(() => { if (session) document.title = `DB Fabric Engine | ${session.company}`; }, [session?.company]);
   const load = () => get<Session>("/session").then((s) => { setSession(s); setError(""); }, (e: Error) => setError(e.message));
   useEffect(() => {
     load();
@@ -60,7 +61,7 @@ function App() {
   useEffect(() => setOpen(false), [path]);
   if (error) return <main className="bare"><Notice>{error}</Notice></main>;
   if (!session) return <main className="bare"><Loading /></main>;
-  if (path === "/docs" && (!session.user || session.must_change)) return <main id="main" className="opendocs"><Docs signedIn={false} /></main>;
+  if (path === "/docs" && (!session.user || session.must_change)) return <main id="main" className="opendocs"><Docs signedIn={false} /><footer className="small">{session.company}</footer></main>;
   if (!session.user) return <SignIn session={session} onDone={load} />;
   if (session.must_change) return (
     <main className="bare stack"><h1>Choose your own password</h1><p className="none">You signed in with a temporary password. Pick a new one to continue.</p><PasswordForm label="Set password" onDone={load} /></main>
@@ -71,7 +72,7 @@ function App() {
     <div className="shell">
       <nav className={"side" + (open ? " open" : "")} aria-label="Main">
         <div className="brand">
-          <img src="/favicon.svg" alt="" width="30" height="30" /><span>DB Fabric</span>
+          <img src="/favicon.svg" alt="" width="30" height="30" /><span>DB Fabric<small>{session.company}</small></span>
           <button className="plain burger" aria-label="Menu" aria-expanded={open} onClick={() => setOpen(!open)}><Icon name="menu" /></button>
         </div>
         <ul>

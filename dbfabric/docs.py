@@ -6,7 +6,7 @@ import re
 import time
 from typing import Any
 
-from . import serve
+from . import COMPANY, serve
 from .pool import Pool
 
 KINDS: dict[str, dict] = {
@@ -130,6 +130,6 @@ def build(endpoints: list[dict], types: Types, server: str, version: str) -> dic
                                 "429": problem("The API key has made too many requests. The Retry-After header says how many seconds to wait.")}
         op["responses"] = dict(sorted(op["responses"].items()))
         paths.setdefault(e["path"], {})[e["method"].lower()] = op
-    return {"openapi": "3.1.0", "info": {"title": "DB Fabric API", "version": version}, "servers": [{"url": server}], "paths": paths,
+    return {"openapi": "3.1.0", "info": {"title": "DB Fabric API", "version": version, "contact": {"name": COMPANY}}, "servers": [{"url": server}], "paths": paths,
             "components": {"securitySchemes": {"ApiKey": {"type": "apiKey", "in": "header", "name": "X-API-Key"}},
                            "schemas": {"Error": {"type": "object", "properties": {"error": {"type": "string"}}}}}}

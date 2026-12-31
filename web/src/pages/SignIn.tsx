@@ -53,6 +53,7 @@ export function SignIn({ session, onDone }: { session: Session; onDone: () => vo
         {error && <Notice>{error}</Notice>}
         <Button type="submit" kind="main" busy={busy}>{session.setup ? "Create account" : "Sign in"}</Button>
         {session.sso && !session.setup && <a className="btn" href="/internal/sso/start">Sign in with Microsoft</a>}
+        <footer className="small">{session.company}</footer>
       </form>
     </main>
   );

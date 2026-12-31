@@ -19,7 +19,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
-from . import __version__, docs, notify, profile, schedule, security, serve, sso, verify
+from . import COMPANY, __version__, docs, notify, profile, schedule, security, serve, sso, verify
 from . import types as T
 from .connectors import BY_ID, ENGINES, ConnectorError, explain, open_connector, secret_names
 from .migrate import Runner, build_plans
@@ -221,7 +221,7 @@ def create_app(store: Store | None = None) -> FastAPI:
     def session(request: Request):
         found = security.session_user(store, request.cookies.get(COOKIE))
         return {"user": found["username"] if found else None, "name": found["full_name"] if found else None, "role": found["role"] if found else None, "source": found["source"] if found else None,
-                "must_change": bool(found and found["must_change"]), "sso": sso.settings(store)["enabled"], "setup": store.one("SELECT id FROM users LIMIT 1") is None, "version": __version__}
+                "must_change": bool(found and found["must_change"]), "sso": sso.settings(store)["enabled"], "setup": store.one("SELECT id FROM users LIMIT 1") is None, "version": __version__, "company": COMPANY}
 
     @app.post("/internal/setup")
     def setup(body: SetupIn, request: Request):
