@@ -59,7 +59,7 @@ AZURE = [
     (r"/subscriptions\?api", {"value": [{"subscriptionId": SUB, "displayName": "Main", "state": "Enabled"}, {"subscriptionId": SUB2, "displayName": "Old", "state": "Disabled"}]}),
     (r"identitySecurityDefaults", {"isEnabled": False}), (r"conditionalAccess/policies", {"value": [{"state": "enabled", "conditions": {"users": {"includeUsers": ["None"]}, "applications": {"includeApplications": ["All"]}}, "grantControls": None}]}),
     (r"directoryRoles/roleTemplateId", {"value": [{"id": "a"}]}), (r"authorizationPolicy", {"allowInvitesFrom": "everyone", "defaultUserRolePermissions": {"allowedToCreateApps": True}}),
-    (r"roleAssignments", many("Microsoft.Authorization/roleAssignments", *[(str(i), dict(roleDefinitionId="/x/8e3af657-a8ff-443c-a75c-2fe8c4bcb635")) for i in range(5)])),
+    (r"roleAssignments", many("Microsoft.Authorization/roleAssignments", *[(str(i), dict(scope="/", principalId=str(i), roleDefinitionId="/x/8e3af657-a8ff-443c-a75c-2fe8c4bcb635")) for i in range(5)])),
     (r"roleDefinitions", many("Microsoft.Authorization/roleDefinitions", ("r1", dict(roleName="God", permissions=[{"actions": ["*"]}])), ("r2", dict(roleName="Small", permissions=[{"actions": ["Microsoft.Compute/*/read"]}])))),
     (r"Microsoft.Storage/storageAccounts\?.*&skip=1", many("Microsoft.Storage/storageAccounts", ("safe", dict(allowBlobPublicAccess=False, supportsHttpsTrafficOnly=True, minimumTlsVersion="TLS1_2", networkAcls={"defaultAction": "Deny"})))),
     (r"Microsoft.Storage/storageAccounts\?", many("Microsoft.Storage/storageAccounts", ("open", dict(supportsHttpsTrafficOnly=True, minimumTlsVersion="TLS1_0", networkAcls={"defaultAction": "Allow"}))) | {"nextLink": f"https://management.azure.com/subscriptions/{SUB}/providers/Microsoft.Storage/storageAccounts?api-version=1&skip=1"}),
@@ -105,7 +105,7 @@ GCP = [
     (r"global/firewalls", {"items": [{"name": "ssh", "selfLink": f"{C}/global/firewalls/ssh", "direction": "INGRESS", "network": f"{C}/global/networks/default", "sourceRanges": ["0.0.0.0/0"], "allowed": [{"IPProtocol": "tcp", "ports": ["22", "3306-3310"]}]}]}),
     (r"global/networks", {"items": [{"name": "default"}]}), (r"aggregated/subnetworks", {"items": {"regions/a": {"subnetworks": [{"name": "s", "selfLink": f"{C}/s", "region": f"{C}/regions/asia-south1", "purpose": "PRIVATE"}]}, "regions/b": {"warning": {}}}}),
     (r"aggregated/instances", {"items": {"zones/a": {"instances": [{"name": "vm", "selfLink": f"{C}/vm", "status": "RUNNING", "networkInterfaces": [{"accessConfigs": [{}]}], "serviceAccounts": [{"email": "42-compute@developer.gserviceaccount.com", "scopes": ["https://www.googleapis.com/auth/cloud-platform"]}]}]}}}),
-    (r"compute/v1/projects/shop-prod$", {"commonInstanceMetadata": {}}), (r"/clusters", {"clusters": [{"name": "k", "selfLink": "k"}]}),
+    (r"compute/v1/projects/(shop|data)-prod$", {"commonInstanceMetadata": {}}), (r"/clusters", {"clusters": [{"name": "k", "selfLink": "k"}]}),
     (r"sqladmin", {"items": [{"name": "db", "selfLink": "db", "instanceType": "CLOUD_SQL_INSTANCE", "settings": {"ipConfiguration": {"authorizedNetworks": [{"value": "0.0.0.0/0"}]}, "backupConfiguration": {"enabled": False}}}]}),
     (r"/sinks", {"sinks": [{"name": "_Default"}]}),
 ]
@@ -123,12 +123,60 @@ def test_google(tmp_path, monkeypatch):
     assert s["status"] == "done", s["error"]
     found = lab.found(tid)
     assert not lab.errors(tid)
-    assert {c.id for c in of("gcp")} == set(found)
+    assert {c.id for c in of("gcp") if c.scope == "account"} == set(found)
     assert found["gcp-bucket-public"] == {"open"} and found["gcp-basic-roles"] == {"app@shop-prod.iam.gserviceaccount.com"}
     # what gets fixed is closed, and an unused service is not a finding
     cloud.routes = [(r"sqladmin", ({"error": {"message": "x", "details": [{"reason": "SERVICE_DISABLED", "metadata": {"service": "sqladmin.googleapis.com", "consumer": "projects/42"}}]}}, 403)), (r"/b/open/iam", {})] + GCP
     lab.scan(tid)
     assert "gcp-bucket-public" not in lab.found(tid) and lab.found(tid, "fixed")["gcp-bucket-public"] == {"open"} and not lab.errors(tid)
+
+
+def test_all_subscriptions(tmp_path, monkeypatch):
+    two = {"value": [{"subscriptionId": SUB, "displayName": "Main", "state": "Enabled"}, {"subscriptionId": SUB2, "displayName": "Shop", "state": "Enabled"}]}
+    root = {"value": [{"id": "x", "name": "x", "properties": {"scope": "/", "principalId": "someone", "roleDefinitionId": "/x/18d7d88d-d35e-4fb5-a5c3-7773c20a72d9"}}]}
+    monkeypatch.setattr(rest.requests, "request", Cloud([(r"/subscriptions\?api", two), (r"roleAssignments", root)] + AZURE))
+    config, secrets = azure.clean({"tenant": TENANT, "client_id": SUB, "whole": True}, {"client_secret": "s"}, True)
+    lab = ScanLab(tmp_path)
+    tid = lab.target("azure", config, secrets)
+    assert lab.scan(tid)["total"] == 2 and lab.store.one("SELECT size FROM targets")["size"] == 2
+    # the directory is looked at once, not in each subscription
+    assert len(lab.store.all("SELECT * FROM findings WHERE check_id='az-root-access'")) == 1
+    assert {r["account"] for r in lab.store.all("SELECT account FROM results WHERE check_id='az-storage-public'")} == {SUB, SUB2}
+    config["leave_out"] = SUB
+    got = azure.test(config, secrets, "x", True)
+    assert [a["name"] for a in got["accounts"]] == ["Shop"] and [a["name"] for a in got["left_out"]] == ["Main"]
+    with pytest.raises(Problem, match="All 2 subscriptions are in the field"):
+        azure.test(config | {"leave_out": f"{SUB}, {SUB2}"}, secrets, "x", True)
+    with pytest.raises(Problem, match="room for 1"):
+        azure.places(config | {"leave_out": ""}, secrets, "x", True, 1)
+
+
+ORG = [
+    (r"organizations:search", {"organizations": [{"name": "organizations/9", "displayName": "example.com", "state": "ACTIVE"}]}),
+    (r"/v3/organizations/9:getIamPolicy", {"bindings": [{"role": "roles/owner", "members": ["user:boss@example.com"]}, {"role": "roles/viewer", "members": ["user:old@gmail.com"]}, {"role": "roles/resourcemanager.organizationAdmin", "members": ["user:a@example.com", "serviceAccount:bot@x.iam.gserviceaccount.com"]}]}),
+    (r"iam.allowedPolicyMemberDomains:getEffectivePolicy", {"spec": {"rules": [{"allowAll": True}]}}), (r"disableServiceAccountKeyCreation:getEffectivePolicy", {"spec": {"rules": [{"enforce": True}]}}), (r":getEffectivePolicy", {"spec": {"rules": [{"enforce": False}]}}),
+    (r"organizations/9/sinks", {"sinks": [{"name": "one", "includeChildren": False}]}),
+    (r"/v1/projects\?", {"projects": [{"projectId": i, "name": n, "projectNumber": k, "lifecycleState": "ACTIVE"} for i, n, k in (("shop-prod", "Shop", "42"), ("data-prod", "Data", "44"), ("sys-123456", "Script", "45"))]}),
+]
+
+
+def test_google_organisation(tmp_path, monkeypatch):
+    cloud = Cloud(ORG + GCP)
+    monkeypatch.setattr(rest.requests, "request", cloud)
+    lab = ScanLab(tmp_path)
+    config, secrets = gcp.clean({"whole": True}, {"key": GCP_KEY}, True)
+    got = gcp.test(config, secrets, "x", True)
+    assert [a["id"] for a in got["accounts"]] == ["data-prod", "shop-prod"] and got["organisations"] == ["example.com"]
+    tid = lab.target("gcp", config, secrets)
+    assert lab.scan(tid)["status"] == "done"
+    assert lab.store.one("SELECT size FROM targets")["size"] == 2  # the organisation itself is no project
+    rows = lab.store.all("SELECT check_id FROM findings WHERE account='organizations/9'")
+    assert {r["check_id"] for r in rows} == {c.id for c in of("gcp") if c.scope == "organization"} - {"gcp-org-key-creation"} and not lab.errors(tid)
+    assert len(gcp.places(config, secrets, "x", True, 2)) == 3
+    cloud.routes = [(r"organizations:search", {})] + cloud.routes  # without the role that shows it
+    assert gcp.test(config, secrets, "x", True)["organisations"] == []
+    one, _ = gcp.clean({"whole": False, "project": "data-prod"}, {"key": GCP_KEY}, True)
+    assert [p[0] for p in gcp.places(one, secrets, "x", True)] == ["data-prod"]
 
 
 def test_only_reads():

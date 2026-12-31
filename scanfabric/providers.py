@@ -45,6 +45,17 @@ class Place:
             self._kept.clear()
 
 
+def kept(every: list[dict], config: dict, unit: str) -> tuple[list[dict], list[dict]]:
+    """(accounts to scan, accounts to leave out). There is always one to scan, because a scan of nothing looks like a good one."""
+    leave = set(filter(None, config["leave_out"].split(", ")))
+    stay, out = [a for a in every if a["id"] not in leave], [a for a in every if a["id"] in leave]
+    if every and not stay:
+        names = ", ".join(a["name"] if a["name"] == a["id"] else f"{a['name']} ({a['id']})" for a in out[:5])
+        what = f"The only {unit}, {names}, is" if len(out) == 1 else f"All {len(out)} {unit}s are"
+        raise Problem(f"{what} in the field \u201c{unit.capitalize()}s to leave out\u201d, so there is nothing to scan. Empty that field{', or keep only the ones you do not want to scan' if len(out) > 1 else ''}.")
+    return stay, out
+
+
 def module(kind: str):
     from . import aws, azure, gcp, server, web
     return {"aws": aws, "azure": azure, "gcp": gcp, "server": server, "web": web}[kind]

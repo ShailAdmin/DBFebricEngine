@@ -8,6 +8,7 @@ import time
 
 import jwt
 
+from .providers import kept
 from .rest import Failed, Problem, RestPlace, Tokens, send
 
 FIELDS = ("whole", "project", "leave_out", "email", "home")
@@ -90,6 +91,8 @@ class GcpPlace(RestPlace):
         return self.once(("aggregated", kind), go)
 
     def policy(self) -> dict:
+        if self.account.startswith("organizations/"):
+            return self.ask(f"https://cloudresourcemanager.googleapis.com/v3/{self.account}:getIamPolicy", "POST", {})
         return self.ask(f"https://cloudresourcemanager.googleapis.com/v1/projects/{self.account}:getIamPolicy", "POST", {})
 
 
@@ -99,20 +102,39 @@ def _projects(config: dict, t: Tokens) -> list[tuple[str, str, str]]:
         found = root.list("https://cloudresourcemanager.googleapis.com/v1/projects?pageSize=500", "projects")
     except Failed as exc:
         raise Problem(f"Google refused: {exc}") from None
-    leave = set(config["leave_out"].split(", "))
-    out = [(p["projectId"], p.get("name") or p["projectId"], str(p["projectNumber"])) for p in found if p.get("lifecycleState") == "ACTIVE" and p["projectId"] not in leave and (config["whole"] or p["projectId"] == config["project"])]
+    # Projects that start with sys- belong to Apps Script. Google makes and runs them, and an organisation can have thousands.
+    out = [(p["projectId"], p.get("name") or p["projectId"], str(p["projectNumber"])) for p in found if p.get("lifecycleState") == "ACTIVE" and (not p["projectId"].startswith("sys-") if config["whole"] else p["projectId"] == config["project"])]
     if not out:
         raise Problem("The service account cannot see " + ("any project" if config["whole"] else "this project") + ". Give it the roles Viewer and Security Reviewer on the project or on the organisation.")
     return sorted(out, key=lambda p: p[1].lower())
 
 
+def _organisations(config: dict, t: Tokens) -> list[tuple[str, str]]:
+    """The organisations themselves. They have settings of their own, which hold for all projects."""
+    if not config["whole"]:
+        return []
+    try:
+        found = GcpPlace(t, "", "", "global", ()).list("https://cloudresourcemanager.googleapis.com/v3/organizations:search", "organizations")
+    except Failed:
+        return []
+    return [(o["name"], o.get("displayName") or o["name"]) for o in found if o.get("state") == "ACTIVE"]
+
+
+def _look(config: dict, t: Tokens) -> tuple[list[dict], list[dict]]:
+    every = [{"id": i, "name": n, "number": number} for i, n, number in _projects(config, t)]
+    accounts, out = kept(every, config, "project") if config["whole"] else (every, [])
+    return accounts, out
+
+
 def test(config: dict, secrets: dict, external_id: str, own: bool) -> dict:
-    return {"accounts": [{"id": i, "name": n} for i, n, _ in _projects(config, tokens(secrets))], "unreachable": []}
+    t = tokens(secrets)
+    accounts, out = _look(config, t)
+    return {"accounts": accounts, "unreachable": [], "left_out": out, "organisations": [n for _, n in _organisations(config, t)]}
 
 
 def places(config: dict, secrets: dict, external_id: str, own: bool, limit: int | None = None):
     t = tokens(secrets)
-    found = _projects(config, t)
+    found = [(a["id"], a["name"], a["number"]) for a in _look(config, t)[0]]
     if limit is not None and len(found) > limit:
         raise Problem(f"The service account sees {len(found)} projects, and your plan has room for {limit}. Leave some out, or choose a larger plan.")
 
@@ -120,4 +142,4 @@ def places(config: dict, secrets: dict, external_id: str, own: bool, limit: int 
         p = GcpPlace(t, i, n, "global", ("account",))
         p.number = number
         return [p]
-    return [(i, n, lambda i=i, n=n, number=number: one(i, n, number)) for i, n, number in found]
+    return [(i, n, lambda i=i, n=n: [GcpPlace(t, i, n, "global", ("organization",))]) for i, n in _organisations(config, t)] + [(i, n, lambda i=i, n=n, number=number: one(i, n, number)) for i, n, number in found]

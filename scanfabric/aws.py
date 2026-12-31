@@ -11,6 +11,8 @@ import json
 import re
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import Any
 
 import boto3
@@ -20,10 +22,11 @@ from botocore.credentials import DeferredRefreshableCredentials
 from botocore.exceptions import BotoCoreError, ClientError, EndpointConnectionError
 from botocore.loaders import Loader
 
-from .providers import Failed, Place, Problem
+from .providers import Failed, Place, Problem, kept
 
 ROLE = "ScanFabricReadOnly"
 HOME = "us-east-1"
+PRINCIPAL = re.compile(r"arn:aws:iam::\d{12}:(role|user)/[\w+=,.@/-]{1,576}")
 READS = re.compile(r"^(Get|List|Describe|BatchGet)|^(AssumeRole|GenerateCredentialReport)$")
 CONFIG = Config(retries={"mode": "adaptive", "max_attempts": 6}, connect_timeout=8, read_timeout=40, max_pool_connections=4, user_agent_extra="ScanFabric")
 AUDIT = "arn:aws:iam::aws:policy/SecurityAudit"
@@ -156,16 +159,22 @@ def test(config: dict, secrets: dict, external_id: str, own: bool) -> dict:
                           f"AWS said: {exc.response['Error'].get('Message', '')[:200]}") from None
         if config["auth"] == "role" and not own:
             _refuse_open_role(base, config)
-        accounts = members(first, me["Account"], config) if config["whole"] else [{"id": me["Account"], "name": alias(first) or me["Account"]}]
-        left = []
-        if config["whole"]:
-            for a in accounts:
-                if a["id"] != me["Account"]:
-                    try:
-                        who(assume(base, a["id"], config["role"], external_id))
-                    except (ClientError, BotoCoreError):
-                        left.append(a["id"])
-        return {"accounts": accounts, "unreachable": left}
+        if not config["whole"]:
+            return {"accounts": [{"id": me["Account"], "name": alias(first) or me["Account"]}], "unreachable": []}
+        every = members(first, me["Account"], config, True)
+        accounts, out = kept(every, config, "account")
+
+        def closed(a: dict) -> bool:
+            if a["id"] == me["Account"]:
+                return False
+            try:
+                who(assume(base, a["id"], config["role"], external_id))
+            except (ClientError, BotoCoreError):
+                return True
+            return False
+        with ThreadPoolExecutor(8) as pool:  # an organisation can have hundreds of accounts
+            left = [a["id"] for a, shut in zip(accounts, pool.map(closed, accounts)) if shut]
+        return {"accounts": accounts, "unreachable": left, "left_out": out}
     except ClientError as exc:
         raise Problem(_reason(exc)) from None
     except BotoCoreError as exc:
@@ -197,17 +206,34 @@ def alias(session: boto3.Session) -> str:
         return ""
 
 
-def members(first: boto3.Session, own: str, config: dict) -> list[dict]:
-    """The active accounts of the organisation, without the ones to leave out."""
-    leave = set(filter(None, config["leave_out"].split(", ")))
+def members(first: boto3.Session, own: str, config: dict, every: bool = False) -> list[dict]:
+    """The active accounts of the organisation, without the ones to leave out unless `every` is true."""
     try:
         pages = _client(first, "organizations", HOME).get_paginator("list_accounts").paginate()
-        found = [{"id": a["Id"], "name": a["Name"]} for page in pages for a in page["Accounts"] if (a.get("State") or a.get("Status")) == "ACTIVE" and a["Id"] not in leave]
+        found, closed = [], []
+        for a in (a for page in pages for a in page["Accounts"]):  # AWS is replacing Status with State, so an account with neither counts as open
+            (found if (a.get("State") or a.get("Status") or "ACTIVE") == "ACTIVE" else closed).append({"id": a["Id"], "name": a["Name"]})
     except ClientError as exc:
         if exc.response["Error"].get("Code") in DENIED:
             raise Problem("The accounts of the organisation cannot be listed from here. Use the management account, or an account that is a delegated administrator of AWS Organizations.") from None
         raise
-    return sorted(found, key=lambda a: (a["id"] != own, a["name"]))
+    if not found:
+        raise Problem(f"AWS named no active account in this organisation{f', only {len(closed)} that are closed, suspended or not active yet' if closed else ''}. Check in AWS Organizations that this is the right management account.")
+    found.sort(key=lambda a: (a["id"] != own, a["name"]))
+    return found if every else kept(found, config, "account")[0]
+
+
+def template(principal: str, external_id: str, whole: bool = False) -> str:
+    """CloudFormation that lets this service in. For an organisation it also puts the role into every member account."""
+    folder = Path(__file__).parent
+    role = (folder / "role.yaml").read_text().replace("@@PRINCIPAL@@", principal).replace("@@EXTERNAL@@", external_id).replace("@@EXTRA@@", "\n".join(f"                  - {a}" for a in EXTRA))
+    if not whole:
+        return role
+    start, rest = role.split("Resources:\n")
+    inside, outputs = rest.split("Outputs:\n")
+    more = (folder / "organisation.yaml").read_text().replace("@@ROLE@@", "\n".join(" " * 8 + line if line else "" for line in role.splitlines()))
+    parameter, stack_set = more.split("Resources:\n", 1)
+    return start + parameter + "Resources:\n" + inside + stack_set + "Outputs:\n" + outputs
 
 
 # ---- reading ----------------------------------------------------------------------
