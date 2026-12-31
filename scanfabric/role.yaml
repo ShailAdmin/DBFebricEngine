@@ -4,7 +4,9 @@ Parameters:
   TrustedPrincipal:
     Type: String
     Default: "@@PRINCIPAL@@"
-    Description: The AWS role that Compliance and Security works as.
+    AllowedPattern: "^arn:aws:(iam|sts)::[0-9]{12}:.+$"
+    ConstraintDescription: Enter the address of a role or user, such as arn:aws:iam::123456789012:role/name.
+    Description: The AWS role that Compliance and Security works as. The page where you downloaded this file shows it.
   ExternalId:
     Type: String
     Default: "@@EXTERNAL@@"

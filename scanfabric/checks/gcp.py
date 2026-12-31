@@ -13,8 +13,8 @@ RISKY = {1433: "SQL Server", 3306: "MySQL", 5432: "PostgreSQL", 6379: "Redis", 9
 EVERYBODY = {"allUsers", "allAuthenticatedUsers"}
 
 
-def check(id, title, severity, area, *, link="", **kw):
-    return _check("gcp-" + id, title, severity, area, provider="gcp", scope="account", link=G + link, **kw)
+def check(id, title, severity, area, *, link="", scope="account", **kw):
+    return _check("gcp-" + id, title, severity, area, provider="gcp", scope=scope, link=G + link, **kw)
 
 
 def each(rows, wrong, name="name"):
@@ -226,3 +226,78 @@ def data_logs(p):
 def sink(p):
     own = [s for s in p.list(f"https://logging.googleapis.com/v2/projects/{p.account}/sinks", "sinks") if s["name"] not in ("_Default", "_Required") and not s.get("disabled") and not s.get("filter")]
     yield good(p.account) if own else bad(p.account, "No sink sends all logs to another place.", p.account_name)
+
+
+# ---- the organisation ------------------------------------------------------------------------
+def held(p, *roles) -> list[str]:
+    return sorted({m for b in p.policy().get("bindings") or [] if b["role"] in roles for m in b.get("members") or []})
+
+
+def rules(p, constraint: str) -> list[dict]:
+    """The rules of an organisation policy, with Google's default when nobody set it."""
+    return (p.ask(f"https://orgpolicy.googleapis.com/v2/{p.account}/policies/{constraint}:getEffectivePolicy").get("spec") or {}).get("rules") or []
+
+
+def enforced(p, *constraints) -> bool:
+    return any(r.get("enforce") for c in constraints for r in rules(p, c))
+
+
+def org_check(id, title, severity, area, constraint="", **kw):
+    """A check of the organisation. With a constraint it only asks whether that policy is on."""
+    add = check("org-" + id, title, severity, area, scope="organization", **kw)
+    if not constraint:
+        return add
+
+    def run(p):
+        yield good(p.account, p.account_name) if enforced(p, *constraint.split()) else bad(p.account, "The policy is not on for the whole organisation. Single projects may still have it.", p.account_name)
+    return add(run)
+
+
+ORG_POLICY = "Open IAM and admin, then Organization policies, and choose your organisation at the top."
+
+
+@org_check("wide-roles", "Nobody is owner or editor of the whole organisation", "high", ID, why="Such a person or program can read, change and delete everything in every project, now and in the future.",
+           fix=["Open IAM with your organisation chosen at the top.", "Give each one a role for their work, on the folder or project they need.", "Remove Owner and Editor on the organisation."], cli="gcloud organizations get-iam-policy {account}", link="iam/docs/using-iam-securely")
+def org_wide(p):
+    hit = held(p, "roles/owner", "roles/editor")
+    yield bad(p.account, f"Owner or editor of everything: {', '.join(hit[:5])}{' and more' if len(hit) > 5 else ''}.", p.account_name) if hit else good(p.account, p.account_name)
+
+
+@org_check("outsiders", "No private or public account has a role on the organisation", "critical", ID, why="A role on the organisation holds in every project. A private Gmail account keeps it when the person leaves, and allUsers would mean everybody.",
+           fix=["Open IAM with your organisation chosen at the top.", "Give the person access with their company account, then remove the private one."], cli="gcloud organizations get-iam-policy {account}", link="resource-manager/docs/access-control-org")
+def org_outsiders(p):
+    hit = sorted({m for b in p.policy().get("bindings") or [] for m in b.get("members") or [] if m in EVERYBODY or m.startswith("user:") and m.endswith(("@gmail.com", "@googlemail.com"))})
+    yield bad(p.account, f"Have a role on everything: {', '.join(m.split(':', 1)[-1] for m in hit[:5])}.", p.account_name) if hit else good(p.account, p.account_name)
+
+
+@org_check("admins", "Few people administer the organisation", "medium", ID, why="An organisation administrator can give themselves any right in any project.",
+           fix=["Keep two to four people, or one group, as Organization Administrator.", "Remove the role from everybody else, and from programs."], cli="gcloud organizations get-iam-policy {account}", link="resource-manager/docs/access-control-org")
+def org_admins(p):
+    hit = held(p, "roles/resourcemanager.organizationAdmin")
+    programs = [m for m in hit if m.startswith("serviceAccount:")]
+    text = f"Programs are administrators: {', '.join(m.split(':', 1)[1] for m in programs[:4])}." if programs else f"{len(hit)} accounts and groups are administrators." if len(hit) > 4 else ""
+    yield bad(p.account, text, p.account_name) if text else good(p.account, p.account_name)
+
+
+@org_check("domains", "Only your own people can be given access", "high", ID, why="Without this limit, anybody with the right to share can let in any Google account, or everybody, by mistake or on purpose.",
+           fix=[ORG_POLICY, "Open Domain restricted sharing, and allow only the customer ID of your own Google Workspace or Cloud Identity.", "Look first at which outside partners have access, because they cannot be added any more."], link="resource-manager/docs/organization-policy/restricting-domains")
+def org_domains(p):
+    fine = any(r.get("denyAll") or (r.get("values") or {}).get("allowedValues") for r in rules(p, "iam.allowedPolicyMemberDomains")) or enforced(p, "iam.managed.allowedPolicyMembers")
+    yield good(p.account, p.account_name) if fine else bad(p.account, "Accounts from any domain can be given access.", p.account_name)
+
+
+org_check("key-creation", "Key files for service accounts cannot be created", "medium", ID, "iam.managed.disableServiceAccountKeyCreation iam.disableServiceAccountKeyCreation", why="Key files that leak are one of the most common ways into Google Cloud, and most programs do not need them.",
+          fix=[ORG_POLICY, "Turn on Disable service account key creation.", "Make an exception for single projects that cannot work without a key, such as the one that this scan uses."], link="organization-policy/restrict-service-accounts")
+org_check("default-grants", "Default service accounts do not become editors by themselves", "medium", ID, "iam.automaticIamGrantsForDefaultServiceAccounts", why="Otherwise the first server in each new project can change almost everything in it.",
+          fix=[ORG_POLICY, "Turn on Disable Automatic IAM Grants for Default Service Accounts.", "It holds only for new projects, so remove the Editor role in the old ones."], link="organization-policy/restrict-service-accounts")
+org_check("public-buckets", "No project can make a bucket public", "medium", ST, "storage.publicAccessPrevention", why="This one setting stops public buckets everywhere, also in projects that do not exist yet.",
+          fix=["Find the buckets that are public on purpose, such as for a website.", ORG_POLICY, "Turn on Enforce Public Access Prevention, with an exception for the projects of those buckets."], link="storage/docs/using-public-access-prevention")
+org_check("default-network", "New projects start without the default network", "low", NET, "compute.skipDefaultNetworkCreation", why="Google's default network allows SSH and Remote Desktop from everywhere.",
+          fix=[ORG_POLICY, "Turn on Skip default network creation."], link="resource-manager/docs/organization-policy/org-policy-constraints")
+
+
+@org_check("logs", "Logs of all projects are kept in one place", "medium", LOG, why="Somebody who takes over a project can delete its logs. A copy that belongs to the organisation stays.",
+           fix=["Create a log bucket or storage bucket in a project that only the security team can enter.", "With your organisation chosen at the top, open Logging, then Log router, and create a sink to it that includes the logs of all child resources."], link="logging/docs/export/aggregated_sinks")
+def org_logs(p):
+    sinks = p.list(f"https://logging.googleapis.com/v2/{p.account}/sinks", "sinks")
+    yield good(p.account, p.account_name) if any(s.get("includeChildren") and not s.get("disabled") for s in sinks) else bad(p.account, "No log sink of the organisation includes its projects.", p.account_name)

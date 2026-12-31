@@ -6,6 +6,8 @@ import pytest
 
 pytest.importorskip("moto")
 import boto3
+import yaml
+from botocore.exceptions import ClientError
 from moto import mock_aws
 from scanlab import ScanLab
 
@@ -56,6 +58,62 @@ def test_organisation(cloud, tmp_path):
     s3.delete_bucket_policy(Bucket="open-bucket")
     lab.scan(tid)
     assert "s3-public" not in lab.found(tid) and {"s3-public", "sg-admin-ipv4"} <= set(lab.found(tid, "fixed"))
+
+
+def test_organisation_template(cloud):
+    """One stack brings the role into the management account, and hands the same role to every other account."""
+    class Lax(yaml.SafeLoader):
+        pass
+    Lax.add_multi_constructor("!", lambda loader, tag, node: node.value)
+    outer = yaml.load(aws.template("arn:aws:iam::111122223333:role/scan", "ext-1", True), Lax)
+    alone = aws.template("arn:aws:iam::111122223333:role/scan", "ext-1")
+    members = outer["Resources"]["Members"]["Properties"]
+    assert members["TemplateBody"].strip() == alone.strip() and members["AutoDeployment"]["Enabled"] and members["PermissionModel"] == "SERVICE_MANAGED"
+    assert outer["Resources"]["Role"] == yaml.load(alone, Lax)["Resources"]["Role"] and "OrganizationRoot" in outer["Parameters"]
+    boto3.client("cloudformation").create_stack(StackName="s", TemplateBody=members["TemplateBody"], Capabilities=["CAPABILITY_NAMED_IAM"])
+    trust = boto3.client("iam").get_role(RoleName=aws.ROLE)["Role"]["AssumeRolePolicyDocument"]["Statement"][0]
+    assert trust["Principal"]["AWS"].endswith(":role/scan") and trust["Condition"]["StringEquals"]["sts:ExternalId"] == "ext-1"
+
+
+def test_accounts_of_an_organisation(cloud, monkeypatch):
+    org = boto3.client("organizations")
+    org.create_organization(FeatureSet="ALL")
+    ids = {n: org.create_account(AccountName=n, Email="a@example.com")["CreateAccountStatus"]["AccountId"] for n in ("Payments", "Data", "Old")}
+    real = aws.who
+
+    def who(session):  # moto lets everybody into every role, so one account is closed here
+        me = real(session)
+        if me["Account"] == ids["Data"]:
+            raise ClientError({"Error": {"Code": "AccessDenied", "Message": "no"}}, "AssumeRole")
+        return me
+    monkeypatch.setattr(aws, "who", who)
+    config, secrets = aws.clean({"auth": "server", "whole": True, "leave_out": ids["Old"]}, {}, True)
+    got = aws.test(config, secrets, "ext-1", True)
+    assert {a["id"] for a in got["accounts"]} == {"123456789012", ids["Payments"], ids["Data"]}
+    assert got["unreachable"] == [ids["Data"]] and [a["name"] for a in got["left_out"]] == ["Old"]
+
+
+def test_nothing_to_scan_is_explained(cloud, monkeypatch, tmp_path):
+    boto3.client("organizations").create_organization(FeatureSet="ALL")
+    config, secrets = aws.clean({"auth": "server", "whole": True, "leave_out": "123456789012"}, {}, True)
+    with pytest.raises(Problem, match="The only account, .*123456789012.*leave out"):
+        aws.test(config, secrets, "x", True)
+    lab = ScanLab(tmp_path)  # a platform that was saved like this before
+    s = lab.scan(lab.target("aws", config, secrets))
+    assert s["status"] == "failed" and "nothing to scan" in s["error"]
+
+    def listed(*accounts):
+        class Client:
+            def get_paginator(self, _):
+                return self
+
+            def paginate(self):
+                return [{"Accounts": []}, {"Accounts": [{"Id": str(i) * 12, "Name": f"n{i}", **a} for i, a in enumerate(accounts)]}]
+        monkeypatch.setattr(aws, "_client", lambda *_: Client())
+        return [a["name"] for a in aws.members(None, "0" * 12, {"leave_out": ""})]
+    assert listed({"State": "ACTIVE", "Status": "ACTIVE"}, {"Status": "ACTIVE"}, {}, {"State": "CLOSED"}, {"Status": "SUSPENDED"}) == ["n0", "n1", "n2"]
+    with pytest.raises(Problem, match="only 1 that are closed"):
+        listed({"State": "PENDING_ACTIVATION"})
 
 
 def test_nothing_is_changed(cloud):

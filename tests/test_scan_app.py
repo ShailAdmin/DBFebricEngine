@@ -78,6 +78,12 @@ def test_servers_and_findings(desk):
     c = ann.get("/internal/checks/srv-ssh-root").json()
     assert c["fix"] and c["cis"] == [] and c["findings"][0]["account_name"] == "web-1"
     before = ann.get("/internal/overview").json()["score"]
+    tid = p["platforms"][0]["id"]
+    row = ann.get(f"/internal/platforms/{tid}/accounts").json()[0]
+    assert row["score"] == before and row["levels"] == ann.get("/internal/overview").json()["levels"]
+    assert ann.get(f"/internal/checks?target={tid}&account={row['id']}").json() == ann.get(f"/internal/checks?target={tid}").json()
+    assert ann.get(f"/internal/checks?target={tid}&account=other").json() == []
+    assert ann.get(f"/internal/checks/srv-ssh-root?target={tid}&account=other").json()["findings"] == []
     fid = c["findings"][0]["id"]
     assert ann.post("/internal/findings/accept", json={"ids": [fid], "why": "test server", "days": 30}).json()["done"] == 1
     assert ann.get("/internal/overview").json()["score"] > before
@@ -105,7 +111,7 @@ def test_customers_do_not_see_each_other(desk):
         assert "web-1" not in "".join(who.get(u).text for u in CUSTOMER_ROUTES)
         assert who.get("/internal/checks/srv-ssh-root").json()["findings"] == []
         for method, url, body in (("GET", f"/internal/overview?target={tid}", None), ("GET", f"/internal/checks?target={tid}", None), ("GET", f"/internal/checks/srv-ssh-root?target={tid}", None), ("GET", f"/internal/report.csv?target={tid}", None),
-                                  ("GET", f"/internal/report.html?target={tid}", None), ("DELETE", f"/internal/platforms/{tid}", None), ("POST", f"/internal/platforms/{tid}/scan", {}), ("POST", f"/internal/platforms/{tid}/prove", {}),
+                                  ("GET", f"/internal/report.html?target={tid}", None), ("GET", f"/internal/platforms/{tid}/accounts", None), ("DELETE", f"/internal/platforms/{tid}", None), ("POST", f"/internal/platforms/{tid}/scan", {}), ("POST", f"/internal/platforms/{tid}/prove", {}),
                                   ("PUT", f"/internal/platforms/{tid}/schedule", {}), ("PUT", f"/internal/platforms/{tid}", {"kind": "web", "name": "x", "config": {}}), ("POST", f"/internal/scans/{sid}/cancel", {}), ("PUT", f"/internal/users/{uid}", {"reset": True}), ("DELETE", f"/internal/users/{uid}", None),
                                   ("POST", "/internal/findings/accept", {"ids": [fid], "why": "not mine"}), ("POST", "/internal/findings/reopen", {"ids": [fid]})):
             r = who.request(method, url, **({"json": body} if body is not None else {}))
@@ -216,10 +222,26 @@ def test_script(desk):
     text = desk.boss.get("/agent.sh").text
     assert 'SERVICE="http://testserver"' in text and "@@" not in text
     assert subprocess.run(["sh", "-n"], input=text, text=True).returncode == 0
-    assert "sf-" in desk.boss.get("/internal/aws-role.yaml").text and "@@" not in desk.boss.get("/internal/aws-role.yaml").text
     bad = desk.browser().post("/agent/report", content="x", headers={"Authorization": "Bearer sft_nope"})
     assert bad.status_code == 400
     assert desk.browser().post("/agent/report", content=b"x" * (server.MOST + 1)).status_code == 413
+
+
+def test_aws_template_names_who_is_trusted(desk, monkeypatch):
+    monkeypatch.setattr(app_module.aws, "server_identity", lambda: None)
+    for url in ("/internal/aws-role.yaml", "/internal/aws-role.yaml?whole=true"):
+        r = desk.boss.get(url)
+        assert r.status_code == 409 and "no AWS role yet" in r.json()["detail"]
+    user = "arn:aws:iam::111122223333:user/scan"
+    assert f'Default: "{user}"' in desk.boss.get("/internal/aws-role.yaml", params={"whole": "true", "principal": user}).text
+    for wrong in ("*", "arn:aws:iam::111122223333:root", user + '"\n    X: "y'):
+        assert desk.boss.get("/internal/aws-role.yaml", params={"principal": wrong}).status_code == 400
+    # as soon as the server has a role, it is filled in
+    monkeypatch.setattr(app_module.aws, "server_identity", lambda: {"account": "111122223333", "arn": "arn:aws:iam::111122223333:role/scanner"})
+    later = time.time() + 11
+    monkeypatch.setattr(app_module.time, "time", lambda: later)
+    text = desk.boss.get("/internal/aws-role.yaml?whole=true").text
+    assert text.count('Default: "arn:aws:iam::111122223333:role/scanner"') == 2 and "sf-" in text and "@@" not in text
 
 
 def test_old_sqlite():
