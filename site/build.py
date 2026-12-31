@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 """Builds the website from src/ and settings.json. Needs only Python 3.9 or later.
 
-Usage: python3 site/build.py [OUTPUT FOLDER]      (default: site/dist)
+Usage: python3 site/build.py [--app-port NUMBER] [--signup] [OUTPUT FOLDER]      (default: site/dist)
+
+--app-port  test version only: "Sign in" opens the app on this port of the server the page came from
+--signup    the app takes sign-ups, so "Create an account" opens its sign-up page. Without it, signup.html says it is not open yet
 """
+import argparse
 import html
 import json
 import re
@@ -18,6 +22,7 @@ PAGES = {
     "privacy.html": ("Privacy policy", "What personal data the DB Fabric website and service handle, and why."),
     "terms.html": ("Terms of service", "The terms for using DB Fabric."),
     "refunds.html": ("Cancellation and refunds", "How to cancel a DB Fabric plan and when money is returned."),
+    "signup.html": ("Create an account", "Sign-up for DB Fabric is not open yet."),
     "404.html": ("Page not found", "This page does not exist."),
 }
 ENGINES = [
@@ -63,7 +68,7 @@ def engines():
     return "".join(out)
 
 
-def plans(s):
+def plans(s, signup):
     out = []
     for p in s["plans"]:
         if p["inr"] is None:
@@ -75,7 +80,7 @@ def plans(s):
             trial = f"<span>Free for the first {p['trial_days']} days</span>" if p.get("trial_days") else ""
             price = f'<p class="price"><b {data}>{money("inr", p["inr"][0])}</b><span class="{"per" if p["inr"][0] else ""}">{note}</span>{trial}</p>'
             word = "Start free" if not p["inr"][0] else f"Choose {p['name']}"
-            link = f'<a class="btn{" main" if p["id"] == "business" else ""}" href="{esc(s["app_url"])}/signup?plan={esc(p["id"])}">{esc(word)}</a>'
+            link = f'<a class="btn{" main" if p["id"] == "business" else ""}" href="{signup(p["id"])}">{esc(word)}</a>'
         if isinstance(p["limits"], str):
             limits = f'<p class="terms">{esc(p["limits"])}</p>'
         else:
@@ -85,9 +90,21 @@ def plans(s):
 
 
 def main():
+    args = argparse.ArgumentParser()
+    args.add_argument("--app-port", type=int)
+    args.add_argument("--signup", action="store_true")
+    args.add_argument("out", nargs="?", type=Path, default=HERE / "dist")
+    args = args.parse_args()
     s = json.loads((HERE / "settings.json").read_text("utf-8"))
     check(s)
-    out = Path(sys.argv[1]) if len(sys.argv) > 1 else HERE / "dist"
+    out = args.out
+    port = args.app_port if s["test"] else None
+
+    def signup(plan=""):
+        if not args.signup:
+            return "signup.html"
+        return esc(s["app_url"]) + "/signup" + (f"?plan={esc(plan)}" if plan else "")
+
     if out.exists():
         if any(out.iterdir()) and not (out / "404.html").exists():
             sys.exit(f"{out} has other files in it, so nothing was written.")
@@ -97,7 +114,8 @@ def main():
         **{k: esc(v) for k, v in s.items() if isinstance(v, str)},
         "phone_link": re.sub(r"[^+\d]", "", s["phone"]),
         "address_line": esc(", ".join(s["address"])), "address_block": "<br>".join(map(esc, s["address"])),
-        "engines": engines(), "plans": plans(s),
+        "engines": engines(), "plans": plans(s, signup), "signup": signup(), "signup_free": signup("free"),
+        "app_port": f' data-app="{esc(s["app_url"])}" data-app-port="{port}"' if port else "",
         "test_note": '<p class="test"><b>Test version.</b> The contact details, company number, prices and policies are not final.</p>' if s["test"] else "",
         "robots": '<meta name="robots" content="noindex">' if s["test"] else "",
     }
@@ -117,7 +135,7 @@ def main():
                              "path": "" if name == "index.html" else name, "home": "" if name == "index.html" else "index.html"})
         (out / name).write_text(page, "utf-8")
     (out / "robots.txt").write_text("User-agent: *\nDisallow: /\n" if s["test"] else f"User-agent: *\nAllow: /\nSitemap: https://{s['domain']}/sitemap.xml\n")
-    urls = "".join(f"<url><loc>https://{esc(s['domain'])}/{'' if n == 'index.html' else n}</loc></url>" for n in PAGES if n != "404.html")
+    urls = "".join(f"<url><loc>https://{esc(s['domain'])}/{'' if n == 'index.html' else n}</loc></url>" for n in PAGES if n not in ("404.html", "signup.html"))
     (out / "sitemap.xml").write_text(f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>\n')
     print(f"Website written to {out}" + (" (test version)" if s["test"] else ""))
 

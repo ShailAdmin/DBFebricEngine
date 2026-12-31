@@ -22,6 +22,8 @@ The footer shows the company's name, registered office, CIN, phone, email and a 
 git pull && sudo deploy/install-site.sh
 ```
 
+The script looks for the app on the same server. In the test version, "Sign in" opens it on its own port. "Create an account" opens the app's sign-up page only if the app takes sign-ups, and otherwise says that sign-up is not open yet. Run the script again after you install the app or change its port or sign-up setting.
+
 The test version answers on port 8008. The real one answers on port 80 for your domain, and the script prints the command for HTTPS. It does not touch the app.
 
 ## See it on your own computer

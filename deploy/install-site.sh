@@ -22,9 +22,33 @@ PY="$(command -v python3 || true)"
 [ -x "$PY" ] || { echo "Python 3 is needed. Install python3 and run this again." >&2; exit 1; }
 setting() { "$PY" -c 'import json, sys; v = json.load(open(sys.argv[1], encoding="utf-8"))[sys.argv[2]]; print(v if isinstance(v, str) else json.dumps(v))' "$SRC/site/settings.json" "$1"; }
 
+# Without a domain, the links open the app on its own port of this server. The service for customers
+# (install.sh --saas) comes first, then the single-organisation app. Each notes its port in an env file.
+ARGS=() NOTE="" APP_ENV=/etc/dbfabric-saas.env
+[ -f "$APP_ENV" ] || APP_ENV=/etc/dbfabric.env
+app() { sed -n "s/^$1=//p" "$APP_ENV" 2>/dev/null | tail -1; }
+APP_PORT="$(app DBFABRIC_PORT)"
+[[ "$APP_PORT" =~ ^[0-9]+$ ]] || APP_PORT=""
+# "Create an account" opens the app only when the app says it takes sign-ups.
+MODE=""
+if [ -n "$APP_PORT" ] && [ "$APP_ENV" = /etc/dbfabric-saas.env ]; then
+  MODE="$("$PY" -c 'import json, sys, urllib.request as u; print(json.load(u.urlopen(f"http://127.0.0.1:{sys.argv[1]}/platform/info", timeout=5)).get("mode", ""))' "$APP_PORT" 2>/dev/null || true)"
+fi
+case "$MODE" in
+  open|approval) ARGS+=(--signup); SIGNUP="\"Create an account\" opens the app's sign-up page." ;;
+  *) SIGNUP="\"Create an account\" says that sign-up is not open yet, because no app on this server takes sign-ups now. Run this again when one does." ;;
+esac
+if [ "$(setting test)" = true ]; then
+  case "$(app DBFABRIC_HOST)" in
+    127.*|localhost|::1) NOTE="The app only answers through nginx here. Enter its address as app_url in site/settings.json and run this again, or the links do not open it." ;;
+    *) if [ -n "$APP_PORT" ]; then ARGS+=(--app-port "$APP_PORT"); NOTE="\"Sign in\" opens the app at http://SERVER-ADDRESS:$APP_PORT"
+       else NOTE="The app was not found on this server, so \"Sign in\" does not open it. Run deploy/install.sh first, then this again."; fi ;;
+  esac
+fi
+
 install -d -m 755 /var/www
 rm -rf "$WEB.new"
-"$PY" "$SRC/site/build.py" "$WEB.new"   # stops here if test details are left in a real site
+"$PY" "$SRC/site/build.py" ${ARGS[@]+"${ARGS[@]}"} "$WEB.new"   # stops here if test details are left in a real site
 
 if ! command -v nginx >/dev/null; then
   echo "Installing nginx..."
@@ -75,8 +99,10 @@ echo
 if [ "$TEST" = true ]; then
   echo "The test version of the website is at http://SERVER-ADDRESS:$PORT"
   echo "Allow port $PORT in the firewall or security group, for your own address only."
+  echo "$NOTE"
 elif grep -q "listen 443" "$CONF"; then echo "The website is at https://$DOMAIN"
 else
   echo "The website is at http://$DOMAIN"
   echo "Turn on HTTPS with: sudo certbot --nginx -d $DOMAIN -d www.$DOMAIN"
 fi
+echo "$SIGNUP"
