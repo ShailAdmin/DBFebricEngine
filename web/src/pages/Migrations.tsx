@@ -68,6 +68,7 @@ export function MigrationPage({ id }: { id: number }) {
   return (
     <Page title={m?.name ?? "…"} sub={m && <span className="ends"><b className="src">{name(m.source_id)}</b><i /><b className="dst">{name(m.target_id)}</b></span>} actions={<>
       {can && <Button kind="quiet" disabled={live} onClick={() => setAsk("drop")}>Delete</Button>}
+      {can && <Button kind="quiet" onClick={async () => { try { const c = await post<MigrationFull>(`/migrations/${id}/copy`); toast("Copy made. It has no schedule yet."); go(`/migrations/${c.id}/edit`); } catch (e) { setError((e as Error).message); } }}>Duplicate</Button>}
       <Link to={`/migrations/${id}/edit`} className="btn">{can && <Icon name="edit" />}{can ? "Change mapping" : "See the mapping"}</Link>
       {!can ? null : live ? <Button icon="stop" onClick={async () => { await post(`/runs/${runs!.find((r) => LIVE.has(r.status))!.id}/stop`); toast("Stopping after the current batch"); }}>Stop</Button>
         : <Button kind="main" icon="play" busy={busy} onClick={() => (wiped.length ? setAsk("run") : start())}>Run now</Button>}

@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { ago, type Connection, type EndpointRow, get, type Migration } from "../api";
+import { Days } from "./Activity";
 import { Empty, Link, Loading, Notice, Page, Status, type Thread, Threads, useCan, useData } from "../ui";
 
 export function Overview() {
@@ -29,6 +30,7 @@ export function Overview() {
   const hover = (id: string) => ({ onMouseEnter: () => setFocus(id), onMouseLeave: () => setFocus(null), onFocus: () => setFocus(id), onBlur: () => setFocus(null) });
   return (
     <Page title="Overview" sub="Where your data comes from, what is done with it, and where it goes.">
+      {(moves.some((m) => m.last_run) || ends.length > 0) && <Days />}
       <div className="map threads">
         <section>
           <h2>Databases</h2>

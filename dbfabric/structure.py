@@ -10,7 +10,7 @@ import sqlalchemy as sa
 from .connectors import Connector, explain
 from .connectors.sql import SqlConnector
 
-DRIVERS = {"postgresql", "cockroachdb", "mysql", "mariadb", "mssql", "oracle", "sqlite"}
+DRIVERS = {"postgresql", "cockroachdb", "mysql", "mariadb", "mssql", "oracle", "sqlite", "db2"}
 
 
 def supported(c: Connector) -> bool:
@@ -110,7 +110,11 @@ def copy(source: SqlConnector, target: SqlConnector, schema: str | None, plans: 
                 if unique and target.driver == "mssql":  # everywhere else, several empty values are allowed in a unique index
                     options["mssql_where"] = sa.and_(*[t.c[c].is_not(None) for c in mapped]) if any(c.nullable for c in p.ref.columns if c.name in mapped) else None
                     options = {k: v for k, v in options.items() if v is not None}
-                sa.Index(_name(name, "ux" if unique else "ix", p.ref.name, mapped), *[t.c[c] for c in mapped], unique=unique, **options).create(conn)
+                index = sa.Index(_name(name, "ux" if unique else "ix", p.ref.name, mapped), *[t.c[c] for c in mapped], unique=unique, **options)
+                if unique and target.driver == "db2":  # the same as above, in its own words
+                    conn.execute(sa.text(str(sa.schema.CreateIndex(index).compile(conn)) + " EXCLUDE NULL KEYS"))
+                else:
+                    index.create(conn)
             attempt(p, f"{'unique index' if unique else 'index'} on {', '.join(mapped)}", make)
     for p, _, fks in todo:
         there = target._schema(p.ref.schema)

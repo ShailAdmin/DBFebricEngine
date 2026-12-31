@@ -86,7 +86,7 @@ export function ago(at: number | null | undefined): string {
 export function when(at: number): string {
   return new Date(at * 1000).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 }
-export function took(run: Run): string {
+export function took(run: Pick<Run, "started" | "finished">): string {
   if (!run.started) return "";
   const s = (run.finished ?? Date.now() / 1000) - run.started;
   return s < 60 ? `${s.toFixed(1)} s` : s < 3600 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${(s / 3600).toFixed(1)} h`;

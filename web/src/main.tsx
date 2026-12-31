@@ -4,6 +4,7 @@ import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { get, post } from "./api";
 import { PasswordForm, ProfilePage } from "./pages/Account";
+import { Activity } from "./pages/Activity";
 import { Audit } from "./pages/Audit";
 import { Databases, DatabasePage } from "./pages/Databases";
 import { Docs } from "./pages/Docs";
@@ -13,6 +14,7 @@ import { MigrationEditor } from "./pages/MigrationEditor";
 import { MigrationPage, Migrations } from "./pages/Migrations";
 import { Notifications } from "./pages/Notifications";
 import { Overview } from "./pages/Overview";
+import { Settings } from "./pages/Settings";
 import { SignIn } from "./pages/SignIn";
 import { Users } from "./pages/Users";
 import "./styles.css";
@@ -22,7 +24,7 @@ export type Session = { user: string | null; name: string | null; role: Role | n
 
 const NAV: [string, string, string][] = [
   ["/", "Overview", "home"], ["/databases", "Databases", "database"], ["/migrations", "Migrations", "move"],
-  ["/endpoints", "API endpoints", "api"], ["/keys", "API keys", "key"], ["/docs", "API documentation", "book"],
+  ["/endpoints", "API endpoints", "api"], ["/keys", "API keys", "key"], ["/activity", "Activity", "pulse"], ["/docs", "API documentation", "book"],
 ];
 
 function screen(path: string, session: Session, reload: () => void) {
@@ -39,6 +41,8 @@ function screen(path: string, session: Session, reload: () => void) {
   if (area === "users" && session.role === "admin") return <Users me={session.user!} />;
   if (area === "notifications" && session.role === "admin") return <Notifications />;
   if (area === "audit" && session.role === "admin") return <Audit />;
+  if (area === "settings" && session.role === "admin") return <Settings onRestored={() => { go("/"); reload(); }} />;
+  if (area === "activity") return <Activity />;
   if (area === "docs") return <Docs signedIn />;
   if (area === "keys") return <Keys />;
   if (area === "account") return <ProfilePage id={null} onChanged={reload} />;
@@ -66,7 +70,7 @@ function App() {
   if (session.must_change) return (
     <main className="bare stack"><h1>Choose your own password</h1><p className="none">You signed in with a temporary password. Pick a new one to continue.</p><PasswordForm label="Set password" onDone={load} /></main>
   );
-  const nav = session.role === "admin" ? [...NAV, ["/users", "Users and sign-in", "users"], ["/notifications", "Notifications", "mail"], ["/audit", "Audit log", "log"]] : NAV;
+  const nav = session.role === "admin" ? [...NAV, ["/users", "Users and sign-in", "users"], ["/notifications", "Notifications", "mail"], ["/audit", "Audit log", "log"], ["/settings", "Settings", "gear"]] : NAV;
   return (
     <RoleCtx.Provider value={session.role ?? "reader"}>
     <div className="shell">

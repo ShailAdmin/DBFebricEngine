@@ -286,3 +286,16 @@ dialog .panel.narrow { border: 0; padding: 0; max-width: none; }
 /* company name */
 .brand span { display: grid; line-height: 1.25; } .brand small { font-size: .8rem; font-weight: 450; color: #cdd2ee; } .logo { height: 44px; display: block; justify-self: start; } .signin .logo { height: 54px; margin-bottom: 20px; }
 @media (max-width: 900px) { .shell { grid-template-rows: auto 1fr; } }
+
+/* fourteen days at a glance */
+.days { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.bars { background: var(--paper); border: 1px solid var(--line); border-radius: 8px; padding: 14px 18px 10px; }
+.bars figcaption { display: grid; gap: 1px; min-height: 46px; } .bars figcaption strong { color: var(--ink); font-weight: 620; }
+.bars figcaption > span { color: var(--soft); font-size: .93rem; } .bars figcaption .status { margin-left: 12px; }
+.plot { display: flex; height: 80px; padding-top: 8px; border-bottom: 1px solid #b9c0da; }
+.day { flex: 1; border: 0; background: none; padding: 0 2px; display: flex; flex-direction: column; justify-content: flex-end; gap: 2px; min-width: 0; border-radius: 4px 4px 0 0; }
+.day.on { background: var(--cloth); }
+.day i { background: var(--target); display: block; } .day i.wrong { background: var(--bad); } .day i:first-child { border-radius: 3px 3px 0 0; }
+.axis { display: flex; justify-content: space-between; font-size: .8rem; color: var(--soft); padding-top: 4px; }
+.between .select { min-width: 210px; }
+@media (max-width: 760px) { .days { grid-template-columns: minmax(0, 1fr); } }

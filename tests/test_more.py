@@ -161,7 +161,7 @@ insert into st_{e}_person values (1,'a@x',null,'n'),(2,null,1,'n'),(3,null,1,'n'
 """
 
 
-@pytest.mark.parametrize("engine", ["cockroachdb", "mysql", "mariadb", "mssql", "oracle", "postgresql"])
+@pytest.mark.parametrize("engine", ["cockroachdb", "mysql", "mariadb", "mssql", "oracle", "postgresql", "db2"])
 def test_structure_on_real_servers(lab, live, engine):
     lab.add("pg", "postgresql", live["postgresql"])
     config = dict(live[engine])

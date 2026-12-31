@@ -11,17 +11,17 @@ A self-hosted web app for a Linux VM that does two things:
 
 | Where | Supported |
 | --- | --- |
-| Your own servers | PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, MongoDB, Cassandra, CockroachDB |
-| Amazon Web Services | RDS (PostgreSQL, MySQL, MariaDB, SQL Server, Oracle), Aurora (PostgreSQL, MySQL), Redshift*, DynamoDB, DocumentDB |
-| Microsoft Azure | Azure SQL, Database for PostgreSQL, Database for MySQL, Cosmos DB for MongoDB |
-| Google Cloud | Cloud SQL (PostgreSQL, MySQL, SQL Server), AlloyDB, BigQuery* |
-| Others | Snowflake*, MongoDB Atlas, Oracle Autonomous Database, Supabase, Neon |
+| Your own servers | PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, MongoDB, Cassandra, CockroachDB, TimescaleDB, IBM Db2, ClickHouse, Elasticsearch, OpenSearch, Redis or Valkey, YugabyteDB*, TiDB* |
+| Amazon Web Services | RDS (PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, Db2), Aurora (PostgreSQL, MySQL), Redshift*, DynamoDB, DocumentDB, OpenSearch Service, ElastiCache, MemoryDB, Keyspaces* |
+| Microsoft Azure | Azure SQL Database and Managed Instance, Database for PostgreSQL, Database for MySQL, Cosmos DB for MongoDB, Cache for Redis |
+| Google Cloud | Cloud SQL (PostgreSQL, MySQL, SQL Server), AlloyDB, Memorystore, BigQuery* |
+| Others | Snowflake*, MongoDB Atlas, Oracle Autonomous Database, ClickHouse Cloud, Elastic Cloud, PlanetScale*, Supabase, Neon |
 
-The automated tests run against real PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, MongoDB, Cassandra, CockroachDB and DynamoDB Local servers. Managed services use the same connectors but have not been tested against each provider. Connectors marked * have not been run against the live service at all, so try them on test data first.
+The automated tests run against real PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, MongoDB, Cassandra, CockroachDB, Db2, ClickHouse, Elasticsearch, OpenSearch, Redis and DynamoDB Local servers. Managed services use the same connectors but have not been tested against each provider. Connectors marked * have not been run against the live service at all, so try them on test data first.
 
 ## Install on a Linux VM
 
-You need Ubuntu 22.04 or later or Debian 12 or later, with 1 GB of memory and internet access for the install. The installer also handles RHEL 9 style systems, but it has not been tested there.
+You need Ubuntu 22.04 or later or Debian 12 or later, with 1 GB of memory and internet access for the install. The installer also handles Amazon Linux 2023 and RHEL 9 style systems, but the automated tests do not cover them. Db2 needs an x86-64 server, because IBM has no driver for ARM.
 
 ```bash
 git clone https://github.com/ShailAdmin/DBFebricEngine.git
@@ -47,6 +47,16 @@ sudo deploy/install.sh --host 127.0.0.1                     # only nginx can rea
 sudo certbot --nginx -d data.example.com
 ```
 
+On Amazon Linux 2023 and RHEL 9 style systems, replace the first line with these, and call `/opt/certbot/bin/certbot` in the last one:
+
+```bash
+sudo dnf install nginx && sudo systemctl enable --now nginx
+sudo setsebool -P httpd_can_network_connect 1               # only if SELinux is on
+sudo /opt/dbfabric/venv/bin/python -m venv /opt/certbot && sudo /opt/certbot/bin/pip install certbot certbot-nginx
+```
+
+Open ports 80 and 443 in the firewall or security group. Certificates last 90 days, so run `certbot renew` daily from cron if your system does not already.
+
 ## Users and roles
 
 An admin adds people under **Users and sign-in**. Each new user gets a temporary password that has to be changed at the first sign-in.
@@ -56,7 +66,7 @@ An admin adds people under **Users and sign-in**. Each new user gets a temporary
 | See databases, tables, migrations, endpoints and their history | Yes | Yes | Yes |
 | See rows of data and database sign-in details (never passwords) | No | Yes | Yes |
 | Connect databases, run migrations, create endpoints and API keys | No | Yes | Yes |
-| Manage users, roles, single sign-on and email notifications, and see the audit log | No | No | Yes |
+| Manage users, roles, single sign-on, email notifications, backups and allowed websites, and see the audit log | No | No | Yes |
 
 Everyone has a profile page with their name, email, phone number, job title, department and employee ID, and with the migrations, API endpoints, databases and API keys they created or ran. People open and edit their own from the bottom of the menu. Admins can open and edit anyone's from the list of users. With single sign-on, the name and email come from Microsoft. Work from before version 1.5 is matched to people through the audit log, so some older items may show nobody.
 
@@ -102,18 +112,27 @@ That permission lets the app send as any mailbox in your company. To limit it to
 
 ## Back up
 
-Everything the app stores is in `/var/lib/dbfabric`. Back up the whole folder and keep the copy safe: `secret.key` unlocks the saved database passwords.
+**Settings** lists the backups of the app's own settings: accounts, connections, migrations, endpoints, API keys and history. The data in your databases is not part of them.
+
+- A backup is made once a day and before each update that changes the settings database. The newest 7 and 5 are kept in `/var/lib/dbfabric/backups`. They are on the same disk as the app, so also download one now and then.
+- **Download a backup** gives you one file, locked with a password you choose. **Restore from a file** puts it back, on this server or on a new one. On a new server, install the app and create an account first.
+- Restoring signs everyone out and keeps a copy of what it replaced.
+- If you use nginx with a configuration from before version 1.6, raise `client_max_body_size` as in `deploy/nginx.conf`, or uploading a large backup is refused.
+- If the app does not start: `sudo systemctl stop dbfabric`, then run `backups` and `restore NAME` in the way shown for `reset-password` above, then start it again.
 
 ## How migrations behave
 
 - A table that does not exist in the target is created with matching column types and its primary key. Indexes and foreign keys can be copied too (see below). Defaults, triggers and views are not.
 - Rows already in the target can be kept, replaced, or updated by key.
-- Each table is saved in one transaction, so a failed or stopped run leaves it as it was. Tables linked by foreign keys are saved together, parents first. DynamoDB, MongoDB, Cassandra and BigQuery have no such transactions, so rows written before a failure stay there.
+- Each table is saved in one transaction, so a failed or stopped run leaves it as it was. Tables linked by foreign keys are saved together, parents first. DynamoDB, MongoDB, Cassandra, ClickHouse, Elasticsearch, OpenSearch, Redis and BigQuery have no such transactions, so rows written before a failure stay there.
 - A value that does not fit its new column stops that table with a message naming the row and column. Nothing is cut short silently.
 - Times with a zone are converted to UTC when the target has no zone type. SQLite and MongoDB have their own limits on decimals: SQLite stores them as floating point, MongoDB keeps 34 digits.
 - Oracle treats empty text as no value, so empty strings arrive as NULL there.
 - Redshift results are read into memory first by its driver. Use a row condition to copy very large Redshift tables in parts.
-- DynamoDB and MongoDB have no fixed columns. The app looks at the first 200 records to list them.
+- DynamoDB, MongoDB and Redis have no fixed columns. The app looks at the first 200 records to list them.
+- ClickHouse has no quick update, so **Update or add** removes the old copy of a row and writes the new one. For a moment the row is not there.
+- Redis tables are keys with the same start: `customers:1` and `customers:2` form the table `customers`. Each row is stored as a hash, and its key column becomes the end of the key. Only hashes and strings can be read.
+- Elasticsearch and OpenSearch can only filter by the first 8,000 characters of a long text, and cannot search inside JSON fields the app created.
 
 ### Schedules
 
@@ -142,7 +161,7 @@ Everything the app stores is in `/var/lib/dbfabric`. Back up the whole folder an
 
 ### Indexes and foreign keys
 
-- Set **Indexes and foreign keys** to **Copy the missing ones** to create them after the rows are in. This works between PostgreSQL, CockroachDB, MySQL, MariaDB, SQL Server, Oracle and SQLite. Existing ones on the same columns are left alone.
+- Set **Indexes and foreign keys** to **Copy the missing ones** to create them after the rows are in. This works between PostgreSQL, CockroachDB, MySQL, MariaDB, SQL Server, Oracle, Db2 and SQLite. Existing ones on the same columns are left alone.
 - A foreign key is copied when both tables are part of the migration. Tables that point at themselves or at each other in a circle are left out, and so are indexes on an expression or on only some rows. SQLite cannot add a foreign key to an existing table.
 - The run page lists what was created and what was left out, and why. An index that cannot be created does not fail the run.
 
@@ -152,8 +171,9 @@ Everything the app stores is in `/var/lib/dbfabric`. Back up the whole folder an
 - Endpoints only read. SQL queries are limited to one SELECT, but give the app a database user with read-only rights as well for any connection used only for APIs.
 - An API key can have a last day and a limit of requests per minute. A key over its limit gets status 429 and a `Retry-After` header. Counting starts again when the app restarts.
 - `/docs` describes every endpoint for developers, who can open it without an account. It shows public endpoints, and with an API key also the ones that key can call. The same description is at `/docs/openapi.json` in the OpenAPI 3.1 format.
+- Web pages on another address can only call the APIs if an admin adds that address under **Settings**. Server programs and phone apps are not affected.
 - Lists are paged with `?limit=` and `?offset=`. Queries stop after 30 seconds.
-- Filters on DynamoDB and Cassandra are fast when they match the partition key. Other filters read the whole table.
+- Filters on DynamoDB, Cassandra and Redis are fast when they match the key. Other filters read the whole table.
 
 Example payload template:
 

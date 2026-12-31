@@ -17,6 +17,11 @@ LIVE = {
     "oracle": dict(host="127.0.0.1", port=11521, database="FREEPDB1", username="demo", password=P),
     "mongodb": dict(host="127.0.0.1", port=17017, database="demo", username="root", password=P),
     "cassandra": dict(host="127.0.0.1", port=19042, datacenter="datacenter1"),
+    "clickhouse": dict(host="127.0.0.1", port=18123, database="demo", username="demo", password=P),
+    "elasticsearch": dict(host="127.0.0.1", port=19200, username="elastic", password=P),
+    "opensearch": dict(host="127.0.0.1", port=19201),
+    "redis": dict(host="127.0.0.1", port=16379, password=P),
+    "db2": dict(host="127.0.0.1", port=15000, database="demo", username="db2inst1", password=P),
     "dynamodb": dict(region="us-east-1", access_key="x", secret_key="y", endpoint_url="http://127.0.0.1:18000"),
 }
 

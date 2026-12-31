@@ -10,6 +10,7 @@ import threading
 import time
 from zoneinfo import ZoneInfo
 
+from . import backup
 from .connectors import ConnectorError
 from .migrate import Runner
 from .store import Store
@@ -122,6 +123,12 @@ class Scheduler:
         if again:
             self.store.run("UPDATE migrations SET retry_at=?, retry_attempt=?, retry_tables=? WHERE id=?", time.time() + s["wait"] * 60, r["attempt"] + 1, json.dumps(again), r["migration_id"])
 
+    def daily_backup(self) -> None:
+        last = next((b["at"] for b in backup.listed(self.store.folder) if b["why"] == "daily"), 0)
+        if time.time() - last >= 86400 and self.store.one("SELECT id FROM users LIMIT 1"):
+            with self.store.lock:
+                backup.keep(self.store.folder, self.store.db, "daily")
+
     def start(self) -> None:
         self.thread = threading.Thread(target=self._loop, name="schedule", daemon=True)
         self.thread.start()
@@ -133,10 +140,17 @@ class Scheduler:
             self.thread.join(timeout=5)
 
     def _loop(self) -> None:
+        look = 0.0
         while not self.stopping:
             self.wake.clear()
             try:
                 self.tick()
             except Exception:
                 log.exception("the schedule had a problem")
+            try:
+                if time.monotonic() >= look:
+                    look = time.monotonic() + 600
+                    self.daily_backup()
+            except Exception:
+                log.exception("the daily backup had a problem")
             self.wake.wait(10)

@@ -33,6 +33,7 @@ SYSTEM_SCHEMAS = {
     "mssql": {"information_schema", "sys", "guest"},
     "snowflake": {"information_schema"},
     "oracle": set(),
+    "db2": {"nullid", "sqlj", "systools", "errorschema"},
     "bigquery": set(),
     "sqlite": set(),
 }
@@ -152,6 +153,15 @@ class SqlConnector(Connector):
             raise ConnectorError(f"There is no file at {path}. Check the path, or tick “Create the file if it is missing”.")
         return sa.URL.create("sqlite", database=str(path)), {"connect_args": {"timeout": 30}}
 
+    def _open_db2(self, c: dict):
+        options = {"CONNECTTIMEOUT": "10"}
+        if c.get("tls") == "verify":
+            options["Security"] = "SSL"
+            options["SSLServerCertificate"] = _ca_file(c) or _system_ca()
+        if self.purpose == "api":
+            options["QueryTimeout"] = str(API_TIMEOUT)
+        return self._url("db2+ibm_db", c, **options), {}
+
     def _open_snowflake(self, c: dict):
         args: dict[str, Any] = {"login_timeout": 20}
         if c.get("private_key"):
@@ -211,7 +221,7 @@ class SqlConnector(Connector):
                 import sqlite3
                 conn.execute(sa.text("select count(*) from sqlite_master"))
                 return sqlite3.sqlite_version
-            conn.execute(sa.text("select 1 from dual" if self.driver == "oracle" else "select 1"))
+            conn.execute(sa.text({"oracle": "select 1 from dual", "db2": "select 1 from sysibm.sysdummy1"}.get(self.driver, "select 1")))
             return ".".join(str(p) for p in info) if info else "connected"
 
     def _schema(self, schema: str | None) -> str | None:
@@ -235,7 +245,7 @@ class SqlConnector(Connector):
             names = sa.inspect(conn).get_schema_names()
         hidden = SYSTEM_SCHEMAS[self.driver]
         return sorted(n for n in names if n.lower() not in hidden and not n.startswith(("pg_temp", "pg_toast"))
-                      and not (self.driver == "mssql" and n.startswith("db_")))
+                      and not (self.driver == "mssql" and n.startswith("db_") or self.driver == "db2" and n.lower().startswith("sys")))
 
     def tables(self, schema: str | None) -> list[dict]:
         schema = self._schema(schema)
@@ -523,6 +533,8 @@ class SqlConnector(Connector):
             if d == "redshift":  # lengths are in bytes there
                 return sa.String(min(length * 4, 65535))
             return sa.String(length)
+        if d == "db2" and kind in ("text", "json", "binary") and not pk:
+            return sa.LargeBinary(2**30 - 1) if kind == "binary" else sa.Text(2**30 - 1)  # one megabyte otherwise
         if kind == "text":
             return (mysql.LONGTEXT() if my else mssql.NVARCHAR(None) if d == "mssql"
                     else sa.String(65535) if d == "redshift" else sa.String() if d in ("bigquery", "snowflake") else sa.Text())

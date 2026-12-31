@@ -20,3 +20,8 @@ sqlalchemy-redshift==1.0.0
 uvicorn==0.58.0
 PyJWT==2.15.1
 requests==2.34.2
+clickhouse-connect==1.14.0
+redis==8.2.1
+ibm_db==3.4.0; platform_machine == "x86_64"
+ibm_db_sa==0.5.1; platform_machine == "x86_64"
+async-timeout==5.0.1; python_full_version < "3.11.3"

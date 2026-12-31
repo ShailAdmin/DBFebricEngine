@@ -77,6 +77,7 @@ class Connector:
     supports_sql = False   # free-form SELECT statements can back an endpoint
     can_sort = True
     needs_key = False      # new tables cannot be created without a key
+    open_ended = False     # takes any field, whether or not a sample of the rows shows it
 
     def __init__(self, config: dict, purpose: str = "job"):
         self.config = config

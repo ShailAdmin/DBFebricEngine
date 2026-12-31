@@ -64,6 +64,7 @@ def _store(v: Any) -> Any:
 
 class DynamoConnector(Connector):
     transactional = False
+    open_ended = True
     can_sort = False
     needs_key = True
 

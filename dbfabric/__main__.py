@@ -1,4 +1,4 @@
-"""Command line: python -m dbfabric serve | reset-password NAME | setup-code"""
+"""Command line: python -m dbfabric serve | reset-password NAME | setup-code | backups | restore NAME"""
 
 from __future__ import annotations
 
@@ -21,10 +21,13 @@ def main() -> None:
     r = sub.add_parser("reset-password", help="set a new password for an account")
     r.add_argument("username")
     sub.add_parser("setup-code", help="print the code needed to create the first account")
+    sub.add_parser("backups", help="list the copies of the settings on this server")
+    b = sub.add_parser("restore", help="put a copy of the settings back. Stop the service first")
+    b.add_argument("name")
     args = parser.parse_args()
 
-    from . import security
-    from .store import Store
+    from . import backup, security
+    from .store import Store, data_dir
     if args.command == "serve":
         import uvicorn
 
@@ -35,6 +38,17 @@ def main() -> None:
         uvicorn.run(create_app(), host=args.host, port=args.port, proxy_headers=True, forwarded_allow_ips="127.0.0.1", access_log=False)
     elif args.command == "setup-code":
         print(security.setup_code(Store()) or "An account already exists, so no setup code is needed.")
+    elif args.command == "backups":
+        for b in backup.listed(data_dir()):
+            print(b["name"])
+    elif args.command == "restore":
+        try:
+            store = Store()
+            store.restore(backup.read(store.folder, args.name))
+        except backup.BackupError as exc:
+            sys.exit(str(exc))
+        store.record("Server command line", "Settings restored from a backup", args.name)
+        print("The settings were restored. Start the service again.")
     else:
         store = Store()
         if not store.one("SELECT id FROM users WHERE username=? AND source='local'", args.username):

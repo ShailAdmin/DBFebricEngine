@@ -62,6 +62,7 @@ def _store(v: Any) -> Any:
 
 class MongoConnector(Connector):
     transactional = False
+    open_ended = True
 
     def __init__(self, config: dict, purpose: str = "job"):
         super().__init__(config, purpose)

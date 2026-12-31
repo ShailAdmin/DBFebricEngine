@@ -116,7 +116,7 @@ def build_plans(source: Connector, target: Connector, spec: dict, same_connectio
         if t.get("changed"):
             _plan_changes(plan, source, columns, t["changed"])
         # Document and key-value stores take any field, whether or not a sample shows it.
-        open_ended = getattr(target, "db", None) is not None
+        open_ended = target.open_ended
         for c in chosen:
             src = _similar(columns, c["source"])
             if src is None:

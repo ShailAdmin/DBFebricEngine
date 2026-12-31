@@ -11,7 +11,7 @@ from dbfabric import serve, verify
 from dbfabric import types as T
 from dbfabric.connectors import Filter, TableRef
 
-ENGINES = ["cockroachdb", "mysql", "mariadb", "mssql", "oracle", "sqlite", "mongodb", "cassandra", "dynamodb"]
+ENGINES = ["cockroachdb", "mysql", "mariadb", "mssql", "oracle", "sqlite", "mongodb", "cassandra", "dynamodb", "clickhouse", "elasticsearch", "opensearch", "redis", "db2"]
 UTC = dt.timezone.utc
 
 SOURCE = """
@@ -47,6 +47,13 @@ def drop(conn, schema, table):
                 sa.Table(table, sa.MetaData(), schema=conn._schema(schema)).drop(c)
     elif type(conn).__name__ == "MongoConnector":
         conn.db[table].drop()
+    elif type(conn).__name__ == "ClickHouseConnector":
+        conn.client.command(f'drop table if exists demo."{table}"')
+    elif type(conn).__name__ == "SearchConnector":
+        conn._call("DELETE", f"/{table}", missing=True)
+    elif type(conn).__name__ == "RedisConnector":
+        with conn.writer() as w:
+            w.clear(TableRef(None, table))
     elif type(conn).__name__ == "CassandraConnector":
         conn.session.execute(f'drop table if exists demo."{table}"', timeout=60)
     elif any(t["name"] == table for t in conn.tables(schema)):
@@ -156,7 +163,7 @@ def test_endpoints(pair):
     assert serve.execute(other, spec, {})[0]["total"] == 4
     if not other.supports_sql:
         return
-    where = f"{other._schema(None)}.{table}" if engine != "sqlite" else table
+    where = f"{other._schema(None)}.{table}" if engine not in ("sqlite", "clickhouse") else table
     sql = {"mode": "sql", "sql": f"select id, code from {where} where (:code is null or code = :code) and id < :top order by id",
            "params": [{"name": "code", "type": "text"}, {"name": "top", "type": "integer", "default": "100"}], "limit": 2, "payload": {"more": "{{has_more}}", "rows": "{{data}}"}}
     for _ in range(2):  # the pooled connection has to be reusable afterwards

@@ -116,6 +116,7 @@ function Editor({ conns, saved }: { conns: Connection[]; saved: EndpointFull | n
   return (
     <Page title={saved ? saved.name : "Create an endpoint"} actions={can && <>
       {saved && <Button kind="quiet" onClick={() => setDrop(true)}>Delete</Button>}
+      {saved && <Button kind="quiet" disabled={dirty} onClick={async () => { try { const e = await post<EndpointFull>(`/endpoints/${saved.id}/copy`); toast("Copy made. It is turned off until you turn it on."); go(`/endpoints/${e.id}`); } catch (e) { setError((e as Error).message); } }}>Duplicate</Button>}
       <Button kind="main" busy={busy} disabled={!cid || !!payloadError || (!!saved && !dirty)} onClick={save}>{saved ? "Save changes" : "Create endpoint"}</Button></>}>
       {error && <Notice>{error}</Notice>}
       <div className="split">

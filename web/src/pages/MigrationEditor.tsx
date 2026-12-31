@@ -6,7 +6,7 @@ import {
 import { Button, Dialog, Field, go, Icon, Input, Loading, Notice, Page, Select, setLeaveGuard, Threads, useCan, useData, useToast } from "../ui";
 import { Changes, typeAfter } from "./Changes";
 
-const RELATIONAL = new Set(["postgresql", "cockroachdb", "mysql", "mariadb", "mssql", "oracle", "sqlite"]);
+const RELATIONAL = new Set(["postgresql", "cockroachdb", "mysql", "mariadb", "mssql", "oracle", "sqlite", "db2"]);
 const KINDS: [string, string][] = [
   ["integer", "Whole number"], ["decimal", "Exact decimal"], ["float", "Floating point"], ["boolean", "Yes or no"], ["string", "Short text"], ["text", "Long text"],
   ["date", "Date"], ["time", "Time"], ["datetime", "Date and time"], ["datetimetz", "Date and time with zone"], ["binary", "Binary"], ["json", "JSON"], ["uuid", "UUID"],

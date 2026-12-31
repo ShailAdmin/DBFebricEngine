@@ -6,12 +6,13 @@ import csv
 import io
 import json
 import logging
+import re
 import sqlite3
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import quote
+from urllib.parse import quote, unquote, urlsplit
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
@@ -19,7 +20,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
-from . import COMPANY, __version__, docs, notify, profile, schedule, security, serve, sso, verify
+from . import COMPANY, __version__, backup, docs, notify, profile, schedule, security, serve, sso, verify
 from . import types as T
 from .connectors import BY_ID, ENGINES, ConnectorError, explain, open_connector, secret_names
 from .migrate import Runner, build_plans
@@ -30,6 +31,8 @@ log = logging.getLogger("dbfabric")
 WEB = Path(__file__).parent / "static"
 COOKIE = "dbfabric_session"
 MAX_BODY = 1_000_000
+MAX_BACKUP = 200_000_000
+SITES = "sites"
 
 
 class SetupIn(BaseModel):
@@ -118,6 +121,31 @@ class KeyIn(BaseModel):
     per_minute: int | None = Field(None, ge=1, le=1_000_000)
 
 
+class SitesIn(BaseModel):
+    origins: list[str] = Field(max_length=50)
+
+
+class BackupIn(BaseModel):
+    password: str = Field(max_length=200)
+
+
+def site(text: str) -> str:
+    """One web address in the form browsers send it: https://shop.example.com"""
+    text = re.sub(r"(?<=[^/:])/$", "", text.strip())
+    if text == "*":
+        return text
+    try:
+        parts = urlsplit(text if "://" in text else "https://" + text)
+        port = parts.port
+    except ValueError:
+        parts = port = None
+    if not parts or parts.scheme not in ("http", "https") or not parts.hostname or parts.path or parts.query or parts.fragment or parts.username or "*" in text or " " in text:
+        raise HTTPException(400, f"“{text}” is not a web address like https://shop.example.com.")
+    plain = port is None or port == {"http": 80, "https": 443}[parts.scheme]
+    host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname.encode("idna").decode()
+    return f"{parts.scheme}://{host}" + ("" if plain else f":{port}")
+
+
 def create_app(store: Store | None = None) -> FastAPI:
     store = store or Store()
     pool = Pool(store)
@@ -164,15 +192,32 @@ def create_app(store: Store | None = None) -> FastAPI:
         e = exc.errors()[0]
         return JSONResponse({"detail": f"{str(e['loc'][-1]).capitalize()}: {e['msg'].lower()}."}, 422)
 
+    known: dict[str, set[str]] = {"sites": set((store.setting(SITES) or {}).get("origins", []))}
+
+    def welcome(request: Request) -> dict[str, str]:
+        """What a browser needs to hear before it lets another website read an answer."""
+        origin, allowed = request.headers.get("origin"), known["sites"]
+        if not origin or not allowed or not ("*" in allowed or origin in allowed):
+            return {}
+        return {"Access-Control-Allow-Origin": origin, "Access-Control-Expose-Headers": "X-RateLimit-Limit, X-RateLimit-Remaining, X-RateLimit-Reset, Retry-After"}
+
     @app.middleware("http")
     async def guard(request: Request, call_next):
         path = request.url.path
-        if int(request.headers.get("content-length") or 0) > MAX_BODY:
+        if path.startswith("/api/") and request.method == "OPTIONS" and request.headers.get("access-control-request-method"):
+            extra = welcome(request)
+            if extra:
+                extra |= {"Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE", "Access-Control-Allow-Headers": "X-API-Key, Authorization, Content-Type", "Access-Control-Max-Age": "600"}
+            return Response(None, 204, headers={**extra, "Vary": "Origin"})
+        if int(request.headers.get("content-length") or 0) > (MAX_BACKUP if path == "/internal/backups/upload" else MAX_BODY):
             return JSONResponse({"detail": "The request is too large."}, 413)
         if path.startswith("/internal/") and request.method not in ("GET", "HEAD") and request.headers.get("x-dbfabric") != "1":
             return JSONResponse({"detail": "Refused: the request did not come from the console."}, 403)
         response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
+        if path.startswith("/api/") and known["sites"]:
+            response.headers.update(welcome(request))
+            response.headers["Vary"] = "Origin"
         if not path.startswith("/api/"):
             response.headers["X-Frame-Options"] = "DENY"
             response.headers["Referrer-Policy"] = "same-origin"
@@ -412,6 +457,64 @@ def create_app(store: Store | None = None) -> FastAPI:
             # A cell that starts like a formula would run in a spreadsheet.
             w.writerow([time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(r["at"])), *("'" + c if c[:1] in ("=", "+", "-", "@", "\t", "\r") else c for c in cells)])
         return Response("\ufeff" + out.getvalue(), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": 'attachment; filename="dbfabric-audit.csv"'})
+
+    # ---- websites that may call the APIs from a browser ------------------
+    @app.get("/internal/sites")
+    def sites(_: dict = Depends(admin)):
+        return {"origins": sorted(known["sites"])}
+
+    @app.put("/internal/sites")
+    def save_sites(body: SitesIn, me: dict = Depends(admin)):
+        origins = sorted({site(o) for o in body.origins if o.strip()})
+        store.save_setting(SITES, {"origins": origins})
+        known["sites"] = set(origins)
+        store.record(me["username"], "Websites that may call the APIs changed", detail=", ".join(origins) or "none", client=me["client"])
+        return {"origins": origins}
+
+    # ---- backups of the app's own settings -------------------------------
+    def put_back(data: bytes, me: dict, name: str) -> dict:
+        with runner.lock:
+            if store.one("SELECT id FROM runs WHERE status IN ('queued','running')"):
+                raise HTTPException(409, "A migration is running. Wait until it ends, or stop it first.")
+            store.restore(data)
+        pool.close()
+        routes["router"] = None
+        known["sites"] = set((store.setting(SITES) or {}).get("origins", []))
+        store.record(me["username"], "Settings restored from a backup", name, client=me["client"])
+        timer.wake.set()
+        return {"ok": True}
+
+    @app.exception_handler(backup.BackupError)
+    async def _backup_error(_r: Request, exc: backup.BackupError):
+        return JSONResponse({"detail": str(exc)}, 400)
+
+    @app.get("/internal/backups")
+    def backups(_: dict = Depends(admin)):
+        return backup.listed(store.folder)
+
+    @app.post("/internal/backups/download")
+    def download_backup(body: BackupIn, me: dict = Depends(admin)):
+        with store.lock:
+            plain = backup.pack(store.folder, store.db)
+        data = backup.seal(plain, body.password)
+        store.record(me["username"], "Backup downloaded", client=me["client"])
+        return Response(data, media_type="application/octet-stream",
+                        headers={"Content-Disposition": f'attachment; filename="dbfabric-{time.strftime("%Y-%m-%d")}.backup"'})
+
+    @app.post("/internal/backups/upload")
+    async def upload_backup(request: Request, me: dict = Depends(admin)):
+        """Restore from a downloaded file. The password comes in a header, percent-encoded."""
+        raw = bytearray()
+        async for part in request.stream():
+            raw += part
+            if len(raw) > MAX_BACKUP:
+                raise HTTPException(413, "The file is too large to be a backup.")
+        password = unquote(request.headers.get("x-backup-password") or "")
+        return await run_in_threadpool(lambda: put_back(backup.unseal(bytes(raw), password), me, "uploaded file"))
+
+    @app.post("/internal/backups/{name}/restore")
+    def restore_backup(name: str, me: dict = Depends(admin)):
+        return put_back(backup.read(store.folder, name), me, name)
 
     # ---- users ----------------------------------------------------------
     @app.get("/internal/users")
@@ -694,6 +797,21 @@ def create_app(store: Store | None = None) -> FastAPI:
     def edit_migration(mid: int, body: MigrationIn, me: dict = Depends(user)):
         return save_migration(body, mid, me)
 
+    def spare(table: str, name: str) -> str:
+        """Copy of X, Copy 2 of X, and so on, within the 80 characters a name can have."""
+        taken = {r["name"].lower() for r in store.all(f"SELECT name FROM {table}")}
+        for n in range(1, 1000):
+            new = f"Copy {n if n > 1 else ''} of {name}".replace("  ", " ")[:80].strip()
+            if new.lower() not in taken:
+                return new
+        raise HTTPException(409, "There are too many copies already.")
+
+    @app.post("/internal/migrations/{mid}/copy")
+    def copy_migration(mid: int, me: dict = Depends(user)):
+        """The same mapping under a new name. The schedule is left out, so that nothing runs by itself."""
+        row = existing("migrations", mid, "migration")
+        return save_migration(MigrationIn(name=spare("migrations", row["name"]), source_id=row["source_id"], target_id=row["target_id"], spec=json.loads(row["spec"])), None, me)
+
     @app.delete("/internal/migrations/{mid}")
     def drop_migration(mid: int, me: dict = Depends(user)):
         row = existing("migrations", mid, "migration")
@@ -813,6 +931,15 @@ def create_app(store: Store | None = None) -> FastAPI:
     def edit_endpoint(eid: int, body: EndpointIn, me: dict = Depends(user)):
         return save_endpoint(body, eid, me)
 
+    @app.post("/internal/endpoints/{eid}/copy")
+    def copy_endpoint(eid: int, me: dict = Depends(user)):
+        """The same endpoint at a new address, turned off until someone has looked at it."""
+        row = existing("endpoints", eid, "endpoint")
+        taken = {(r["method"], serve.shape(r["path"])) for r in store.all("SELECT method, path FROM endpoints")}
+        head, slash, rest = row["path"][1:].partition("/")
+        path = next(p for n in range(1, 1000) if (row["method"], serve.shape(p := f"/{head}-copy{n if n > 1 else ''}{slash}{rest}")) not in taken)
+        return save_endpoint(EndpointIn(name=spare("endpoints", row["name"]), method=row["method"], path=path, connection_id=row["connection_id"], enabled=False, spec=json.loads(row["spec"])), None, me)
+
     @app.delete("/internal/endpoints/{eid}")
     def drop_endpoint(eid: int, me: dict = Depends(user)):
         row = existing("endpoints", eid, "endpoint")
@@ -842,6 +969,41 @@ def create_app(store: Store | None = None) -> FastAPI:
     @app.get("/internal/endpoints/{eid}/calls")
     def calls(eid: int, _: dict = Depends(user)):
         return store.all("SELECT at, status, ms, rows, key_name, client, error FROM calls WHERE endpoint_id=? ORDER BY id DESC LIMIT 50", eid)
+
+    # ---- activity -------------------------------------------------------
+    @app.get("/internal/activity/days")
+    def activity_days(offset: int = 0, days: int = 14, _: dict = Depends(user)):
+        """Totals for each day in the time zone of the person looking. `offset` is minutes east of UTC."""
+        days, shift = max(1, min(days, 90)), max(-900, min(offset, 900)) * 60
+        today = int((time.time() + shift) // 86400)
+        start = (today - days + 1) * 86400 - shift
+        out = {d: {"day": d * 86400, "good": 0, "bad": 0, "rows": 0, "calls": 0, "errors": 0} for d in range(today - days + 1, today + 1)}
+        for r in store.all("SELECT created, status, tables FROM runs WHERE created>=? AND status NOT IN ('queued','running')", start):
+            d = out[int((r["created"] + shift) // 86400)]
+            d["good" if r["status"] in ("done", "cancelled") else "bad"] += 1
+            d["rows"] += sum(t["written"] for t in json.loads(r["tables"]))
+        for r in store.all("SELECT slot, sum(calls) AS calls, sum(errors) AS errors FROM call_slots WHERE slot>=? GROUP BY slot", start // 900):
+            d = out.get(int((r["slot"] * 900 + shift) // 86400))
+            if d:
+                d["calls"] += r["calls"]
+                d["errors"] += r["errors"]
+        return list(out.values())
+
+    @app.get("/internal/activity/runs")
+    def activity_runs(before: int | None = None, only: str = "", _: dict = Depends(user)):
+        where = {"bad": " AND r.status IN ('failed','partial','mismatch')", "live": " AND r.status IN ('queued','running')"}.get(only, "")
+        out = store.all("SELECT r.id, r.migration_id, r.status, r.created, r.started, r.finished, r.error, r.actor, r.origin, r.attempt, r.tables, m.name FROM runs r "
+                        f"JOIN migrations m ON m.id=r.migration_id WHERE r.id<?{where} ORDER BY r.id DESC LIMIT 50", before or 2**62)
+        for r in out:
+            tables = json.loads(r.pop("tables"))
+            r["tables"], r["rows"] = len(tables), sum(t["written"] for t in tables)
+        return out
+
+    @app.get("/internal/activity/calls")
+    def activity_calls(before: int | None = None, only: str = "", _: dict = Depends(user)):
+        where = {"bad": " AND k.status>=500", "refused": " AND k.status BETWEEN 400 AND 499"}.get(only, "")
+        return store.all("SELECT k.id, k.endpoint_id, k.at, k.status, k.ms, k.rows, k.key_name, k.client, k.error, e.method, e.path FROM calls k "
+                         f"JOIN endpoints e ON e.id=k.endpoint_id WHERE k.id<?{where} ORDER BY k.id DESC LIMIT 50", before or 2**62)
 
     # ---- API keys -------------------------------------------------------
     @app.get("/internal/keys")

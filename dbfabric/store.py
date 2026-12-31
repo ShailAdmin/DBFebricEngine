@@ -11,7 +11,9 @@ import time
 from pathlib import Path
 from typing import Any
 
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet, InvalidToken
+
+from . import backup
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, username TEXT UNIQUE NOT NULL, password TEXT NOT NULL, created REAL NOT NULL);
@@ -101,6 +103,14 @@ UPGRADES = [
     UPDATE runs SET actor_id = coalesce((SELECT id FROM users u WHERE u.username=runs.actor AND u.created<=runs.created),
       (SELECT id FROM users WHERE runs.actor IS NULL AND (SELECT count(*) FROM users)=1)) WHERE origin='manual';
     """,
+    # Totals for each quarter of an hour (time zones can differ by half an hour), because single calls are only kept for a while.
+    """
+    CREATE TABLE call_slots (slot INTEGER NOT NULL, endpoint_id INTEGER NOT NULL REFERENCES endpoints(id) ON DELETE CASCADE,
+      calls INTEGER NOT NULL, errors INTEGER NOT NULL, PRIMARY KEY (slot, endpoint_id));
+    INSERT INTO call_slots(slot, endpoint_id, calls, errors) SELECT CAST(at/900 AS INTEGER), endpoint_id, count(*), sum(status>=500) FROM calls GROUP BY 1, 2;
+    CREATE INDEX calls_by_time ON calls(at);
+    CREATE INDEX runs_by_time ON runs(created);
+    """,
 ]
 
 
@@ -112,20 +122,64 @@ def data_dir() -> Path:
 
 class Store:
     def __init__(self, folder: Path | None = None):
-        folder = folder or data_dir()
+        self.folder = folder = folder or data_dir()
         old = os.umask(0o077)
         try:
-            key_file = folder / "secret.key"
-            if not key_file.exists():
-                key_file.write_bytes(Fernet.generate_key())
-            self.fernet = Fernet(key_file.read_bytes())
-            self.mask_key = hashlib.sha256(b"scramble values" + key_file.read_bytes()).digest()
+            if not (folder / "secret.key").exists():
+                (folder / "secret.key").write_bytes(Fernet.generate_key())
             self.db = sqlite3.connect(folder / "dbfabric.sqlite3", check_same_thread=False, isolation_level=None)
         finally:
             os.umask(old)
         self.db.row_factory = sqlite3.Row
         self.lock = threading.RLock()
+        old_version = self.db.execute("PRAGMA user_version").fetchone()[0]
         self.db.executescript("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;" + SCHEMA)
+        if old_version < len(UPGRADES) and self.db.execute("SELECT 1 FROM users").fetchone():
+            backup.keep(folder, self.db, "update")
+        self._upgrade()
+        self._use_key()
+
+    def _use_key(self) -> None:
+        """Load the key. If the app stopped in the middle of a restore, find out which of the two keys fits."""
+        file, fresh = self.folder / "secret.key", self.folder / "secret.key.new"
+        if fresh.exists():
+            row = self.one("SELECT secrets AS s FROM connections UNION ALL SELECT value FROM settings LIMIT 1")
+            try:
+                if row:
+                    Fernet(fresh.read_bytes()).decrypt(row["s"])
+                os.replace(fresh, file)
+            except InvalidToken:
+                fresh.unlink()
+        self.fernet = Fernet(file.read_bytes())
+        self.mask_key = hashlib.sha256(b"scramble values" + file.read_bytes()).digest()
+
+    def restore(self, data: bytes) -> None:
+        """Put a backup in place of everything here. A copy of what was here is kept."""
+        raw, key = backup.unpack(data, len(UPGRADES))
+        with self.lock:
+            backup.keep(self.folder, self.db, "restore")
+            fd = os.open(self.folder / "secret.key.new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "wb") as f:
+                f.write(key)
+            path = self.folder / "restore.sqlite3"
+            old = os.umask(0o077)
+            try:
+                path.write_bytes(raw)
+                source = sqlite3.connect(path)
+                try:
+                    source.backup(self.db)
+                finally:
+                    source.close()
+            finally:
+                os.umask(old)
+                path.unlink(missing_ok=True)
+            self.db.executescript("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;" + SCHEMA)
+            self._upgrade()
+            self._use_key()
+            self.run("DELETE FROM sessions")
+            self.run("UPDATE runs SET status='failed', finished=created, error='The app was restored from a backup that was made during this run.' WHERE status IN ('queued','running')")
+
+    def _upgrade(self) -> None:
         for number, script in enumerate(UPGRADES, 1):
             if self.db.execute("PRAGMA user_version").fetchone()[0] < number:
                 self.db.executescript(f"BEGIN IMMEDIATE; {script} PRAGMA user_version = {number}; COMMIT;")
@@ -175,5 +229,8 @@ class Store:
         with self.lock:
             new = self.run("INSERT INTO calls(endpoint_id, at, status, ms, rows, key_name, client, error) VALUES (?,?,?,?,?,?,?,?)",
                            endpoint_id, time.time(), status, ms, rows, key, client, error)
+            self.run("INSERT INTO call_slots(slot, endpoint_id, calls, errors) VALUES (?,?,1,?) ON CONFLICT(slot, endpoint_id) DO UPDATE SET calls=calls+1, errors=errors+excluded.errors",
+                     int(time.time() // 900), endpoint_id, int(status >= 500))
             if new % 500 == 0:
                 self.run("DELETE FROM calls WHERE id <= ?", new - KEEP_CALLS)
+                self.run("DELETE FROM call_slots WHERE slot < ?", int(time.time() // 900) - 96 * 400)
