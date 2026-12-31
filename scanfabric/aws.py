@@ -162,7 +162,7 @@ def test(config: dict, secrets: dict, external_id: str, own: bool) -> dict:
         if config["auth"] == "role" and not own:
             _refuse_open_role(base, config)
         if not config["whole"]:
-            return {"accounts": [{"id": me["Account"], "name": alias(first) or me["Account"]}], "unreachable": []}
+            return {"accounts": [{"id": me["Account"], "name": alias(first) or me["Account"]}], "unreachable": [], "manages": manages(first, me["Account"])}
         every = members(first, me["Account"], config, True)
         accounts, out = kept(every, config, "account")
 
@@ -183,6 +183,14 @@ def test(config: dict, secrets: dict, external_id: str, own: bool) -> dict:
         raise Problem("This server has no AWS role or key of its own. Attach a role to the server, or use an access key." if "credentials" in str(exc).lower() else f"AWS could not be reached: {str(exc)[:200]}") from None
 
 
+def manages(session, account: str) -> bool:
+    """Whether the account manages an organisation, whose other accounts would be missed when only this one is scanned."""
+    try:
+        return _client(session, "organizations", HOME).describe_organization()["Organization"]["MasterAccountId"] == account
+    except (ClientError, BotoCoreError, LookupError):
+        return False
+
+
 def refused(exc: Exception, role: str) -> str:
     """Why a role in a member account did not let this service in. AWS does not say whether the role exists."""
     text = exc.response["Error"].get("Message", "") if isinstance(exc, ClientError) else str(exc)
@@ -191,7 +199,7 @@ def refused(exc: Exception, role: str) -> str:
     if "service control policy" in text:
         return "A policy of the organisation forbids getting into this account."
     if isinstance(exc, ClientError) and exc.response["Error"].get("Code") in DENIED:
-        return f"The role {role} is missing in this account, or does not trust this service. The stack for the whole organisation creates it."
+        return f"The role {role} is missing in this account, or does not trust this service. In a member account the second stack creates it: in CloudFormation, StackSets, ScanFabricReadOnly, the tab Stack instances shows whether it worked there."
     return f"AWS said: {text[:200]}"
 
 
@@ -246,16 +254,16 @@ def members(first: boto3.Session, own: str, config: dict, every: bool = False) -
 
 
 def template(principal: str, external_id: str, whole: bool = False, at: str = "") -> str:
-    """CloudFormation that lets this service in. For an organisation it also puts the role into every member account."""
+    """CloudFormation that lets this service in: the role for one account, or a stack that puts that role into every member account.
+
+    They are two stacks on purpose. In a single one, a failure in either part, such as a role that exists already or
+    trusted access that is off, makes CloudFormation take back everything, and no account has the role."""
     folder = Path(__file__).parent
     role = (folder / "role.yaml").read_text().replace("@@PRINCIPAL@@", principal).replace("@@EXTERNAL@@", external_id).replace("@@EXTRA@@", "\n".join(f"                  - {a}" for a in EXTRA))
     if not whole:
         return role
-    start, rest = role.split("Resources:\n")
-    inside, outputs = rest.split("Outputs:\n")
-    more = (folder / "organisation.yaml").read_text().replace("@@ROOT@@", f'    Default: "{at}"\n' if at else "").replace("@@ROLE@@", "\n".join(" " * 8 + line if line else "" for line in role.splitlines()))
-    parameter, stack_set = more.split("Resources:\n", 1)
-    return start + parameter + "Resources:\n" + inside + stack_set + "Outputs:\n" + outputs
+    start = role.split("Resources:\n")[0].replace("Description: Read-only access", "Description: For every member account, but not the management account. Read-only access", 1)
+    return start + (folder / "organisation.yaml").read_text().replace("@@ROOT@@", f'    Default: "{at}"\n' if at else "").replace("@@ROLE@@", "\n".join(" " * 8 + line if line else "" for line in role.splitlines()))
 
 
 # ---- reading ----------------------------------------------------------------------

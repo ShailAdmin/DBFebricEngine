@@ -312,7 +312,7 @@ def role_trust(p):
 @check("role-web-identity", "Roles for GitHub only trust named repositories", "critical", A, scope="account",
        why="GitHub signs tokens for every repository in the world. A role that does not say which repository it means can be used from anybody's workflow.",
        fix=["In IAM, open the role, then Trust relationships.", "Add a condition on token.actions.githubusercontent.com:sub with your organisation, repository and branch."],
-       link=IAM + "id_roles_providers_create_oidc_secure-by-default.html")
+       link=IAM + "id_roles_create_for-idp_oidc.html")
 def role_github(p):
     host = "token.actions.githubusercontent.com"
     for r in p.iam("RoleDetailList"):

@@ -231,3 +231,9 @@ dialog .panel.narrow { border: 0; padding: 0; max-width: none; }
 .fix li .input { margin-top: 8px; }
 .panel > .scroll { border: 0; border-radius: 0; } .panel.fix > .field + ol, .panel.fix > p + ol, .panel.fix > .notice + ol { margin-top: 14px; }
 .fix summary { cursor: pointer; color: var(--target-ink); } .fix details { margin-top: 10px; } .fix details p { margin-top: 6px; }
+
+.head.three > * { margin: 0; } .head.three { align-items: start; grid-template-columns: auto auto minmax(0, 2fr); } .head.three .score { min-width: 170px; }
+.remedies details { border-top: 1px solid var(--line); } .remedies summary { display: grid; grid-template-columns: 92px minmax(0, 1fr) auto; gap: 14px; padding: 12px 0; cursor: pointer; align-items: baseline; list-style: none; } .remedies summary::-webkit-details-marker { display: none; } .remedies summary b { font-weight: 600; color: var(--ink); } .remedies summary:hover b { text-decoration: underline; text-underline-offset: 3px; } .remedies summary span:last-child { color: var(--soft); white-space: nowrap; }
+.remedies details > div { padding: 0 0 20px 106px; display: grid; gap: 10px; max-width: 860px; } .remedies h3 { margin: 6px 0 0; } .remedies ol, .remedies ul { margin: 0; padding-left: 20px; display: grid; gap: 8px; } .remedies .tag:first-child { margin-left: 0; }
+.errors { display: grid; gap: 12px; } .errors dt { font-weight: 600; color: var(--ink); }
+@media (max-width: 800px) { .head.three { grid-template-columns: minmax(0, 1fr); } .remedies details > div { padding-left: 0; } .remedies summary { grid-template-columns: 84px minmax(0, 1fr); } .remedies summary span:last-child { grid-column: 2; } }

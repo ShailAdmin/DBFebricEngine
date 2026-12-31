@@ -64,3 +64,9 @@ CONTROLS: list[tuple[str, int, str, str]] = [
     ("7.5.4", 2, "Isolated Marketplace model endpoints", "For each Marketplace model endpoint, check that the SageMaker model has network isolation and a VPC."),
 ]
 HOW = {n: how for n, _, _, how in CONTROLS}
+
+
+def score(controls: list[dict]) -> dict | None:
+    """The share of controls that are met, of those that could be decided. The rest need a person, or could not be read."""
+    met, failed = (sum(c["state"] == s for c in controls) for s in ("met", "failed"))
+    return {"score": round(100 * met / (met + failed)), "met": met, "failed": failed, "undecided": len(controls) - met - failed} if met + failed else None

@@ -1,5 +1,6 @@
 """AWS, against the simulation in moto."""
 
+import re
 import json
 
 import pytest
@@ -62,18 +63,28 @@ def test_organisation(cloud, tmp_path):
 
 
 def test_organisation_template(cloud):
-    """One stack brings the role into the management account, and hands the same role to every other account."""
+    """Two stacks, so that a problem with one never takes the role away from the other."""
     class Lax(yaml.SafeLoader):
         pass
     Lax.add_multi_constructor("!", lambda loader, tag, node: node.value)
     outer = yaml.load(aws.template("arn:aws:iam::111122223333:role/scan", "ext-1", True), Lax)
     alone = aws.template("arn:aws:iam::111122223333:role/scan", "ext-1")
+    assert list(outer["Resources"]) == ["Members"] and "OrganizationRoot" in outer["Parameters"]
     members = outer["Resources"]["Members"]["Properties"]
     assert members["TemplateBody"].strip() == alone.strip() and members["AutoDeployment"]["Enabled"] and members["PermissionModel"] == "SERVICE_MANAGED"
-    assert outer["Resources"]["Role"] == yaml.load(alone, Lax)["Resources"]["Role"] and "OrganizationRoot" in outer["Parameters"]
-    boto3.client("cloudformation").create_stack(StackName="s", TemplateBody=members["TemplateBody"], Capabilities=["CAPABILITY_NAMED_IAM"])
+    allowed = re.compile(yaml.load(alone, Lax)["Parameters"]["TrustedPrincipal"]["AllowedPattern"])
+    assert allowed.match("arn:aws:iam::111122223333:role/path/scan") and allowed.match("arn:aws:iam::111122223333:user/scan")
+    assert not any(allowed.match(x) for x in ("*", "", '{ "Version": "2012-10-17", "Statement": [] }', "arn:aws:iam::*:role/ScanFabricReadOnly", "arn:aws:iam::111122223333:root"))
+    boto3.client("cloudformation").create_stack(StackName="s", TemplateBody=alone, Capabilities=["CAPABILITY_NAMED_IAM"])
     trust = boto3.client("iam").get_role(RoleName=aws.ROLE)["Role"]["AssumeRolePolicyDocument"]["Statement"][0]
     assert trust["Principal"]["AWS"].endswith(":role/scan") and trust["Condition"]["StringEquals"]["sts:ExternalId"] == "ext-1"
+
+
+def test_one_account_that_manages_an_organisation(cloud):
+    config, secrets = aws.clean({"auth": "server", "whole": False}, {}, True)
+    assert not aws.test(config, secrets, "x", True)["manages"]
+    boto3.client("organizations").create_organization(FeatureSet="ALL")
+    assert aws.test(config, secrets, "x", True)["manages"]
 
 
 def test_accounts_of_an_organisation(cloud, monkeypatch):
