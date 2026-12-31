@@ -13,7 +13,7 @@ DAY = 86400
 GRACE = 7  # days a customer can go on after the plan ended
 OWN = "own"  # the company that runs the service. No limits
 WORDS = {"accounts": "cloud accounts", "servers": "servers", "apps": "web applications", "users": "users"}
-SETTINGS = {"public_url": "", "signup": "closed", "show_cis": False, "preview": "aws, azure, gcp", "contact": "", "terms": "", "privacy": "", "smtp_host": "", "smtp_port": 587, "smtp_user": "", "smtp_password": "", "smtp_from": ""}
+SETTINGS = {"public_url": "", "signup": "closed", "show_cis": False, "fixes": False, "preview": "aws, azure, gcp", "contact": "", "terms": "", "privacy": "", "smtp_host": "", "smtp_port": 587, "smtp_user": "", "smtp_password": "", "smtp_from": ""}
 
 
 def settings(store: Store) -> dict:

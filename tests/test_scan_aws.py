@@ -63,19 +63,27 @@ def test_organisation(cloud, tmp_path):
 
 
 def test_organisation_template(cloud):
-    """Two stacks, so that a problem with one never takes the role away from the other."""
+    """One stack for the whole organisation, and a stack for one account can become it without losing its role."""
     class Lax(yaml.SafeLoader):
         pass
     Lax.add_multi_constructor("!", lambda loader, tag, node: node.value)
-    outer = yaml.load(aws.template("arn:aws:iam::111122223333:role/scan", "ext-1", True), Lax)
-    alone = aws.template("arn:aws:iam::111122223333:role/scan", "ext-1")
-    assert list(outer["Resources"]) == ["Members"] and "OrganizationRoot" in outer["Parameters"]
+    me = "arn:aws:iam::111122223333:role/scan", "ext-1", ["ec2:ModifyVolume"]
+    text, alone = aws.template(*me, True), aws.template(*me)
+    outer, one = yaml.load(text, Lax), yaml.load(alone, Lax)
+    assert list(outer["Resources"]) == ["Role", "FixRole", "Members"] and "OrganizationRoot" in outer["Parameters"] and "OrganizationRoot" not in one["Parameters"]
+    assert {k: outer["Resources"][k] for k in one["Resources"]} == one["Resources"]
     members = outer["Resources"]["Members"]["Properties"]
     assert members["TemplateBody"].strip() == alone.strip() and members["AutoDeployment"]["Enabled"] and members["PermissionModel"] == "SERVICE_MANAGED"
+    assert {p["ParameterKey"] for p in members["Parameters"]} == set(one["Parameters"]) and len(text) < 51200
+    assert one["Parameters"]["AllowFixes"]["Default"] == "No" and one["Resources"]["FixRole"]["Condition"] == "Fixes" and "Condition" not in one["Resources"]["Role"]
     allowed = re.compile(yaml.load(alone, Lax)["Parameters"]["TrustedPrincipal"]["AllowedPattern"])
     assert allowed.match("arn:aws:iam::111122223333:role/path/scan") and allowed.match("arn:aws:iam::111122223333:user/scan")
     assert not any(allowed.match(x) for x in ("*", "", '{ "Version": "2012-10-17", "Statement": [] }', "arn:aws:iam::*:role/ScanFabricReadOnly", "arn:aws:iam::111122223333:root"))
-    boto3.client("cloudformation").create_stack(StackName="s", TemplateBody=alone, Capabilities=["CAPABILITY_NAMED_IAM"])
+    cf, iam = boto3.client("cloudformation"), boto3.client("iam")
+    cf.create_stack(StackName="s", TemplateBody=alone, Capabilities=["CAPABILITY_NAMED_IAM"])
+    assert [r["RoleName"] for r in iam.list_roles()["Roles"] if r["RoleName"].startswith("ScanFabric")] == [aws.ROLE]  # fixes are off
+    cf.create_stack(StackName="t", TemplateBody=alone.replace(aws.ROLE, "Other"), Parameters=[{"ParameterKey": "AllowFixes", "ParameterValue": "Yes"}], Capabilities=["CAPABILITY_NAMED_IAM"])
+    assert iam.get_role(RoleName="ScanFabricFix")
     trust = boto3.client("iam").get_role(RoleName=aws.ROLE)["Role"]["AssumeRolePolicyDocument"]["Statement"][0]
     assert trust["Principal"]["AWS"].endswith(":role/scan") and trust["Condition"]["StringEquals"]["sts:ExternalId"] == "ext-1"
 
@@ -100,7 +108,7 @@ def test_accounts_of_an_organisation(cloud, monkeypatch):
         return me
     monkeypatch.setattr(aws, "who", who)
     config, secrets = aws.clean({"auth": "server", "whole": True, "leave_out": ids["Old"]}, {}, True)
-    got = aws.test(config, secrets, "ext-1", True)
+    got = aws.test(config, secrets, "ext-1", [], True)
     assert {a["id"] for a in got["accounts"]} == {"123456789012", ids["Payments"], ids["Data"]}
     assert [a["name"] for a in got["unreachable"]] == ["Data"] and "missing in this account" in got["unreachable"][0]["why"] and [a["name"] for a in got["left_out"]] == ["Old"]
 
@@ -160,8 +168,8 @@ def test_root_is_filled_in(cloud):
     boto3.client("organizations").create_organization(FeatureSet="ALL")
     config, secrets = aws.clean({"auth": "server", "whole": True}, {}, True)
     at = aws.root(config, secrets, "x")
-    assert at.startswith("r-") and f'Default: "{at}"' in aws.template("arn:aws:iam::111122223333:role/scan", "ext-1", True, at)
-    assert "@@" not in aws.template("arn:aws:iam::111122223333:role/scan", "ext-1", True)
+    assert at.startswith("r-") and f'Default: "{at}"' in aws.template("arn:aws:iam::111122223333:role/scan", "ext-1", [], True, at)
+    assert "@@" not in aws.template("arn:aws:iam::111122223333:role/scan", "ext-1", [], True)
 
 
 def test_nothing_is_changed(cloud):

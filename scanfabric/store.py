@@ -40,6 +40,18 @@ CREATE TABLE IF NOT EXISTS findings (id INTEGER PRIMARY KEY, org_id INTEGER NOT 
   accepted REAL, accepted_until REAL, accepted_by TEXT, accepted_why TEXT, UNIQUE (target_id, key));
 CREATE INDEX IF NOT EXISTS findings_by_org ON findings(org_id, state, severity);
 CREATE INDEX IF NOT EXISTS findings_by_check ON findings(target_id, check_id);
+CREATE TABLE IF NOT EXISTS savings (id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE, target_id INTEGER NOT NULL REFERENCES targets(id) ON DELETE CASCADE,
+  key TEXT NOT NULL, account TEXT NOT NULL, account_name TEXT NOT NULL, region TEXT NOT NULL, saver TEXT NOT NULL, resource TEXT NOT NULL, name TEXT NOT NULL, detail TEXT NOT NULL,
+  options TEXT NOT NULL, monthly REAL, currency TEXT NOT NULL, first_seen REAL NOT NULL, last_seen REAL NOT NULL, scan_id INTEGER NOT NULL, dismissed REAL, dismissed_by TEXT, dismissed_why TEXT, UNIQUE (target_id, key));
+CREATE INDEX IF NOT EXISTS savings_by_org ON savings(org_id);
+CREATE TABLE IF NOT EXISTS saving_errors (org_id INTEGER NOT NULL, target_id INTEGER NOT NULL REFERENCES targets(id) ON DELETE CASCADE, account TEXT NOT NULL, account_name TEXT NOT NULL,
+  region TEXT NOT NULL, saver TEXT NOT NULL, error TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS saving_errors_by_target ON saving_errors(target_id);
+CREATE TABLE IF NOT EXISTS fixing (target_id INTEGER NOT NULL REFERENCES targets(id) ON DELETE CASCADE, account TEXT NOT NULL, org_id INTEGER NOT NULL, actor TEXT NOT NULL, at REAL NOT NULL,
+  PRIMARY KEY (target_id, account));
+CREATE TABLE IF NOT EXISTS fix_runs (id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE, at REAL NOT NULL, actor TEXT NOT NULL, client TEXT NOT NULL, account TEXT NOT NULL,
+  account_name TEXT NOT NULL, region TEXT NOT NULL, name TEXT NOT NULL, title TEXT NOT NULL, call TEXT NOT NULL, was TEXT NOT NULL, becomes TEXT NOT NULL, undo TEXT NOT NULL, status TEXT NOT NULL, error TEXT);
+CREATE INDEX IF NOT EXISTS fix_runs_by_org ON fix_runs(org_id, id);
 CREATE TABLE IF NOT EXISTS reviews (org_id INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE, control TEXT NOT NULL, met INTEGER NOT NULL, note TEXT NOT NULL, actor TEXT NOT NULL, at REAL NOT NULL,
   PRIMARY KEY (org_id, control));
 CREATE TABLE IF NOT EXISTS payments (id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE, at REAL NOT NULL, amount REAL NOT NULL, currency TEXT NOT NULL,
