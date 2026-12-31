@@ -300,6 +300,8 @@ class Runner:
         with self.lock:
             if self.store.one("SELECT id FROM runs WHERE migration_id=? AND status IN ('queued','running')", migration_id):
                 raise ConnectorError("This migration is already running.")
+            if self.store.one("SELECT 1 FROM syncs WHERE migration_id=? AND running=1", migration_id):
+                raise ConnectorError("The live sync of this migration is on. Turn it off before you run the migration.")
             row = self.store.one("SELECT * FROM migrations WHERE id=?", migration_id)
             spec = json.loads(row["spec"])
             if only is not None:

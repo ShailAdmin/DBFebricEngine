@@ -300,3 +300,8 @@ dialog .panel.narrow { border: 0; padding: 0; max-width: none; }
 .between .select { min-width: 210px; }
 @media (max-width: 760px) { .days { grid-template-columns: minmax(0, 1fr); } }
 .fields .pair .select { min-width: 104px; }
+
+/* live sync */
+.live { background: var(--paper); border: 1px solid var(--line); border-radius: 8px; padding: 16px 18px; display: grid; gap: 14px; }
+.live > header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; } .live > header .btn { margin-left: auto; } .live > header > span:nth-child(2) { color: var(--soft); }
+.figures { display: flex; flex-wrap: wrap; gap: 12px 40px; } .figures dt { color: var(--soft); font-size: .87rem; } .figures dd { color: var(--ink); font-weight: 620; font-size: 1.1rem; }

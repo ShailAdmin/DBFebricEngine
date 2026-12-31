@@ -39,7 +39,7 @@ def save(store: Store, mid: int, source: str, sign: str, value: str | None) -> N
               "ON CONFLICT(migration_id, source) DO UPDATE SET signature=excluded.signature, value=excluded.value, updated=excluded.updated", mid, source, sign, value, time.time())
 
 
-def passes(source: Connector, schema: str | None, table: str, column: Column, filters: list[Filter], mode: str, mark: dict | None) -> tuple[list[list[Filter]], str | None, str | None]:
+def passes(source: Connector, schema: str | None, table: str, column: Column, filters: list[Filter], mode: str, mark: dict | None, ahead: bool = True) -> tuple[list[list[Filter]], str | None, str | None]:
     """The reads that make up this run, the new mark, and a note for the person."""
     kind, name = column.type["kind"], column.name
     note, limit = None, []
@@ -48,9 +48,9 @@ def passes(source: Connector, schema: str | None, table: str, column: Column, fi
         edge = dt.datetime.now(dt.UTC) + dt.timedelta(days=1)
         edge = edge.date() if kind == "date" else edge.replace(microsecond=0, tzinfo=edge.tzinfo if kind == "datetimetz" else None)
         limit = [Filter(name, "lte", edge.isoformat())]
-        ahead = source.count(schema, table, [*filters, Filter(name, "gt", edge.isoformat())])
-        if ahead:
-            note = f"{ahead:,} rows were left out because their {name} is in the future."
+        late = source.count(schema, table, [*filters, Filter(name, "gt", edge.isoformat())]) if ahead else 0
+        if late:
+            note = f"{late:,} rows were left out because their {name} is in the future."
     high = source.highest(schema, table, name, [*filters, *limit])
     last = mark["value"] if mark else None
     if high is None:

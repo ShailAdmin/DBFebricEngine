@@ -29,7 +29,7 @@ ENDPOINT_QUIET = 3600  # an endpoint that keeps failing is reported once in this
 KEEP = 500
 EVENTS = [
     {"id": "run_done", "label": "A migration finishes"},
-    {"id": "run_failed", "label": "A migration fails, or its check finds a problem"},
+    {"id": "run_failed", "label": "A migration fails, its check finds a problem, or a live sync stops working"},
     {"id": "run_stopped", "label": "A migration is stopped"},
     {"id": "endpoint_error", "label": "An API endpoint fails (at most one email an hour for each)"},
     {"id": "connections", "label": "A database connection is added, changed or deleted"},
@@ -286,6 +286,15 @@ class Notifier:
         if len(states) > 50:
             tables.append((f"{len(states) - 50} more tables", "See the run in DB Fabric", ""))
         self.emit(event, f"Migration {r['name']} {words}", facts, f"/migrations/{r['migration_id']}", tables, tone)
+
+    def sync_changed(self, mid: int, name: str, good: bool, text: str) -> None:
+        c = settings(self.store)
+        facts = [("Live sync", name), ("When", _clock(time.time()))]
+        if good:
+            self.emit("run_done", f"Live sync {name} works again", facts, f"/migrations/{mid}", tone="#2c7a4b")
+        else:
+            facts += [("Reason", text[:500] if c["details"] else "Open the migration in DB Fabric to see it."), ("Next", "The app keeps trying, and catches up by itself.")]
+            self.emit("run_failed", f"Live sync {name} is not working", facts, f"/migrations/{mid}", tone="#b3362b")
 
     def endpoint_failed(self, e: dict, status: int, error: str | None) -> None:
         with self.lock:

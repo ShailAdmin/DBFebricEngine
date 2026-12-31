@@ -20,7 +20,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
-from . import COMPANY, __version__, backup, directory, docs, notify, profile, schedule, security, serve, sso, verify
+from . import COMPANY, __version__, backup, directory, docs, notify, profile, schedule, security, serve, sso, sync, verify
 from . import types as T
 from .connectors import BY_ID, ENGINES, ConnectorError, explain, open_connector, secret_names
 from .migrate import Runner, build_plans
@@ -162,6 +162,12 @@ def create_app(store: Store | None = None) -> FastAPI:
 
     timer = schedule.Scheduler(store, None)
     runner = timer.runner = Runner(store, pool, run_ended)
+    def sync_report(mid: int, good: bool, text: str) -> None:
+        name = store.one("SELECT name FROM migrations WHERE id=?", mid)["name"]
+        store.record("Live sync", "Live sync works again" if good else "Live sync is not working", name, text)
+        mail.sync_changed(mid, name, good, text)
+
+    syncer = sync.Syncer(store, runner, sync_report)
     throttle, meter, types = security.Throttle(), security.Meter(), docs.Types(pool)
     entra = sso.Entra(store)
     code = security.setup_code(store)
@@ -172,8 +178,10 @@ def create_app(store: Store | None = None) -> FastAPI:
     async def lifespan(_app: FastAPI):
         mail.start()
         timer.start()
+        syncer.resume()
         yield
         timer.stop()
+        syncer.pause()
         runner.stopping = True
         for r in store.all("SELECT id FROM runs WHERE status IN ('queued','running')"):
             runner.cancel(r["id"])
@@ -182,7 +190,7 @@ def create_app(store: Store | None = None) -> FastAPI:
         pool.close()
 
     app = FastAPI(title="DB Fabric Engine", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
-    app.state.store, app.state.pool, app.state.runner, app.state.mail, app.state.timer = store, pool, runner, mail, timer
+    app.state.store, app.state.pool, app.state.runner, app.state.mail, app.state.timer, app.state.syncer = store, pool, runner, mail, timer, syncer
 
     @app.exception_handler(ConnectorError)
     async def _connector_error(_r: Request, exc: ConnectorError):
@@ -518,10 +526,14 @@ def create_app(store: Store | None = None) -> FastAPI:
 
     # ---- backups of the app's own settings -------------------------------
     def put_back(data: bytes, me: dict, name: str) -> dict:
-        with runner.lock:
+        with syncer.lock, runner.lock:
             if store.one("SELECT id FROM runs WHERE status IN ('queued','running')"):
                 raise HTTPException(409, "A migration is running. Wait until it ends, or stop it first.")
-            store.restore(data)
+            syncer.pause()
+            try:
+                store.restore(data)
+            finally:
+                syncer.resume()
         pool.close()
         routes["router"] = None
         known["sites"] = set((store.setting(SITES) or {}).get("origins", []))
@@ -803,6 +815,8 @@ def create_app(store: Store | None = None) -> FastAPI:
             m["tables"] = len(json.loads(m.pop("spec")).get("tables") or [])
             tidy(m)
             m["last_run"] = last_run(m["id"])
+            live = syncer.shown(m["id"])
+            m["sync"] = live["state"] if live and live["on"] else None
         return out
 
     @app.get("/internal/migrations/{mid}")
@@ -810,9 +824,14 @@ def create_app(store: Store | None = None) -> FastAPI:
         m = existing("migrations", mid, "migration")
         m["spec"] = json.loads(m["spec"])
         m["last_run"] = last_run(mid)
+        m["sync"] = syncer.shown(mid)
         m["marks"] = store.all("SELECT source, value, updated FROM marks WHERE migration_id=? ORDER BY source", mid)
         tidy(m)
         return m
+
+    def not_live(mid: int, what: str) -> None:
+        if store.one("SELECT 1 FROM syncs WHERE migration_id=? AND running=1", mid):
+            raise HTTPException(409, f"The live sync of this migration is on. Turn it off before you {what} it.")
 
     def save_migration(body: MigrationIn, mid: int | None, me: dict) -> dict:
         for cid in (body.source_id, body.target_id):
@@ -821,6 +840,8 @@ def create_app(store: Store | None = None) -> FastAPI:
             raise HTTPException(400, "Pick at least one table to move.")
         if (body.spec.get("check") or "none") not in verify.MODES:
             raise HTTPException(400, "Unknown kind of check.")
+        if mid:
+            not_live(mid, "change")
         now, old = time.time(), mid
         values = (body.name.strip(), body.source_id, body.target_id, json.dumps(body.spec), now)
         try:
@@ -862,6 +883,7 @@ def create_app(store: Store | None = None) -> FastAPI:
         row = existing("migrations", mid, "migration")
         if store.one("SELECT id FROM runs WHERE migration_id=? AND status IN ('queued','running')", mid):
             raise HTTPException(409, "This migration is running. Stop it first.")
+        syncer.turn_off(mid)
         store.run("DELETE FROM migrations WHERE id=?", mid)
         note("migrations", me, "Migration deleted", row["name"], "/migrations")
         return {"ok": True}
@@ -889,9 +911,32 @@ def create_app(store: Store | None = None) -> FastAPI:
     def save_schedule(mid: int, body: dict[str, Any], me: dict = Depends(user)):
         row = existing("migrations", mid, "migration")
         s = schedule.validate(body)
+        if s["on"]:
+            not_live(mid, "schedule")
         timer.save(mid, s)
         note("migrations", me, "Schedule changed" if s["on"] else "Schedule turned off", row["name"], f"/migrations/{mid}", schedule.describe(s))
         return migration(mid)
+
+    @app.put("/internal/migrations/{mid}/sync")
+    def start_sync(mid: int, body: dict[str, Any], me: dict = Depends(user)):
+        row = existing("migrations", mid, "migration")
+        s, spec = sync.validate(body), json.loads(row["spec"])
+        reach(row["source_id"], lambda source: reach(row["target_id"], lambda target: sync.check(build_plans(source, target, spec, row["source_id"] == row["target_id"]), s["deletes"])))
+        syncer.start(mid, s, me["username"])
+        note("migrations", me, "Live sync turned on", row["name"], f"/migrations/{mid}", f"every {s['seconds']} seconds" + (", deletes rows too" if s["deletes"] else ""))
+        return syncer.shown(mid)
+
+    @app.get("/internal/migrations/{mid}/sync")
+    def see_sync(mid: int, _: dict = Depends(user)):
+        existing("migrations", mid, "migration")
+        return syncer.shown(mid)
+
+    @app.delete("/internal/migrations/{mid}/sync")
+    def stop_sync(mid: int, me: dict = Depends(user)):
+        row = existing("migrations", mid, "migration")
+        syncer.turn_off(mid)
+        note("migrations", me, "Live sync turned off", row["name"], f"/migrations/{mid}")
+        return syncer.shown(mid)
 
     @app.post("/internal/migrations/{mid}/start-over")
     def start_over(mid: int, me: dict = Depends(user)):
@@ -899,6 +944,7 @@ def create_app(store: Store | None = None) -> FastAPI:
         row = existing("migrations", mid, "migration")
         if store.one("SELECT id FROM runs WHERE migration_id=? AND status IN ('queued','running')", mid):
             raise HTTPException(409, "This migration is running. Wait until it ends.")
+        not_live(mid, "reset")
         store.run("DELETE FROM marks WHERE migration_id=?", mid)
         note("migrations", me, "Migration set to copy everything again", row["name"], f"/migrations/{mid}")
         return migration(mid)

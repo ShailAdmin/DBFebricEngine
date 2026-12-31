@@ -4,8 +4,8 @@
 
 A self-hosted web app for a Linux VM that does two things:
 
-1. **Migrations.** Copy data between databases, including between different engines. You choose the tables, the columns, the target names and types, and which rows.
-2. **API endpoints.** Define a URL such as `GET /api/customers/{id}`. When an application calls it, the app reads the chosen database and answers with the JSON payload you designed.
+1. **Migrations.** Copy data between databases, including between different engines. You choose the tables, the columns, the target names and types, and which rows. Run it once, on a schedule, or as a live sync that keeps the target within seconds of the source.
+2. **API endpoints.** Define a URL such as `GET /api/customers/{id}`. When an application calls it, the app reads the chosen database and answers with the JSON payload you designed. Endpoints can also add, update and delete records.
 
 ## Databases
 
@@ -68,7 +68,7 @@ An admin adds people under **Users and sign-in**. Each new user gets a temporary
 | Connect databases, run migrations, create endpoints and API keys | No | Yes | Yes |
 | Manage users, roles, single sign-on, email notifications, backups and allowed websites, and see the audit log | No | No | Yes |
 
-Everyone has a profile page with their name, email, phone number, job title, department and employee ID, and with the migrations, API endpoints, databases and API keys they created or ran. People open and edit their own from the bottom of the menu. Admins can open and edit anyone's from the list of users. With single sign-on, the name and email come from Microsoft. Work from before version 1.5 is matched to people through the audit log, so some older items may show nobody.
+Everyone has a profile page with their name, email, phone number, job title, department and employee ID, and with the migrations, API endpoints, databases and API keys they created or ran. People open and edit their own from the bottom of the menu. Admins can open and edit anyone's from the list of users. With single sign-on, the name and email come from Entra ID or Active Directory. Work from before version 1.5 is matched to people through the audit log, so some older items may show nobody.
 
 Role changes and turned-off accounts take effect at once. API keys belong to the app, not to a person, so they keep working when a user leaves. The app always keeps at least one admin who signs in with a password.
 
@@ -81,9 +81,20 @@ This needs HTTPS, because Microsoft only returns people to HTTPS addresses, and 
 3. Under **Certificates & secrets**, create a client secret and copy its value.
 4. Under **App roles**, create roles for users and groups with the values `Admin`, `Maintainer` and `Reader`.
 5. Under **Enterprise apps**, open the app, go to **Users and groups**, and assign people or groups to a role.
-6. In DB Fabric, open **Users and sign-in**, then **Single sign-on**, and enter the tenant ID, client ID, secret and address.
+6. In DB Fabric, open **Users and sign-in**, then **Microsoft Entra ID**, and enter the tenant ID, client ID, secret and address.
 
 Instead of app roles you can use the object IDs of security groups, if you add the groups claim to the ID token under **Token configuration**. People who sign in this way get their role from Entra ID each time, and are asked to sign in again after 12 hours. To cut someone off at once, turn their account off in DB Fabric as well.
+
+### Active Directory on your own network
+
+People can sign in with their Windows user name and password. The server needs to reach a domain controller on port 636 (LDAPS) or 389 (StartTLS). Unencrypted connections are not offered.
+
+1. Create an ordinary account in Active Directory for the app to look people up with.
+2. Create or choose groups for Admin, Maintainer and Reader.
+3. Open **Users and sign-in**, then **Active Directory**, and enter the domain controller, that account and the groups. If the server's certificate comes from your own certificate authority, paste the authority's certificate. The name you enter has to be in the server's certificate.
+4. Enter someone's user name and press **Test** to see the role they would get, then save.
+
+Groups inside groups count. The primary group of an account, usually Domain Users, does not, so use **Everyone else in your directory** for that. Roles are read at each sign-in, and people are asked to sign in again after 12 hours. To cut someone off at once, turn their account off in DB Fabric as well. Accounts with a password in this app keep working when the directory does not answer.
 
 ## Email notifications
 
@@ -140,6 +151,14 @@ That permission lets the app send as any mailbox in your company. To limit it to
 - If a scheduled run fails, only the tables that failed are tried again, as often as you choose. Rows are never added twice: if a target without transactions already received some of them, the run says so and is left for you to look at.
 - If a run is still going when the next one is due, the next one is skipped. If the app was off, a missed run starts once when it is back.
 
+### Live sync
+
+- **Turn on live sync** on a migration's page copies new and changed rows every few seconds until you turn it off. It goes on by itself after a restart, and catches up after a connection problem. An email goes to people who asked to hear about failed migrations after three failed rounds in a row.
+- Every table has to be set to **Update or add**. Give large tables a column that shows what changed, with an index on it in the source. A table without one is read whole each time and can have at most 500,000 rows.
+- Deleting is off at first. When it is on, the app compares the keys of all rows every few minutes and deletes target rows that are not in the source, also rows that something else put there. If the source table is empty, or more than half of the target (and over 100 rows) would go, it deletes nothing and says so on the page.
+- It works by asking the source for changes, not by reading the database's own change log. It needs no special rights, but a row that changes twice between two rounds is copied once, and a change that does not touch the last-updated column is not seen.
+- While it is on, the migration cannot be run, scheduled or changed. Up to 20 can be on at the same time.
+
 ### Copying only what changed
 
 - Pick a column that only goes up: an ID for tables that only grow, or a last-updated date and time for tables whose rows change. The app remembers the highest value it has copied.
@@ -168,7 +187,12 @@ That permission lets the app send as any mailbox in your company. To limit it to
 ## How endpoints behave
 
 - Callers send an API key in `X-API-Key` or as `Authorization: Bearer`. An endpoint can also be made public.
-- Endpoints only read. SQL queries are limited to one SELECT, but give the app a database user with read-only rights as well for any connection used only for APIs.
+- An endpoint reads, adds, updates or deletes records. Reading works on a table or a SQL query. The other three work on a table.
+- SQL queries are limited to one SELECT, but give the app a database user with read-only rights as well for any connection used only for APIs.
+- Endpoints that change data always need an API key. A key for all endpoints only opens them if **Also the endpoints that add, update or delete data** is ticked, which it is not for keys made before version 1.7.
+- An update or delete needs at least one condition that uses a value from the request. If more records match than the endpoint allows in one call (one, unless you raise it), it answers 409 and changes nothing.
+- In an update, a value that is not sent stays as it is, and `null` empties it. Names the endpoint does not know are refused. When adding, callers can send a JSON list if you allow more than one record in a call.
+- On DynamoDB, Cassandra, Redis, ClickHouse, MongoDB, Elasticsearch and OpenSearch a change of several records is not all or nothing, and the check for an existing key can be beaten by another program that writes at the same moment.
 - An API key can have a last day and a limit of requests per minute. A key over its limit gets status 429 and a `Retry-After` header. Counting starts again when the app restarts.
 - `/docs` describes every endpoint for developers, who can open it without an account. It shows public endpoints, and with an API key also the ones that key can call. The same description is at `/docs/openapi.json` in the OpenAPI 3.1 format.
 - Web pages on another address can only call the APIs if an admin adds that address under **Settings**. Server programs and phone apps are not affected.

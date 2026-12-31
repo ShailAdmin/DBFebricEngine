@@ -56,8 +56,14 @@ export type Schedule = { on: boolean; kind: "interval" | "times"; minutes?: numb
 export type AuditLine = { id: number; at: number; actor: string; action: string; target: string; detail: string; client: string };
 export type RunTable = { source: string; target: string; status: string; read: number; written: number; total: number | null; error?: string; note?: string; checked?: number; check?: { ok: boolean; text: string; examples?: string[] }; structure?: { made: string[]; left: string[] } };
 export type Run = { id: number; status: string; created: number; started: number | null; finished: number | null; error: string | null; tables: RunTable[]; actor: string | null; origin: "manual" | "schedule" | "retry"; attempt: number };
-export type Migration = { id: number; name: string; source_id: number; target_id: number; source: string; target: string; tables: number; last_run: Run | null; schedule: Schedule | null; next_run: number | null; retry_at: number | null };
-export type MigrationFull = { id: number; name: string; source_id: number; target_id: number; spec: MigrationSpec; schedule: Schedule | null; next_run: number | null; retry_at: number | null; marks: { source: string; value: string | null; updated: number }[] };
+export type Migration = { id: number; name: string; source_id: number; target_id: number; source: string; target: string; tables: number; last_run: Run | null; schedule: Schedule | null; next_run: number | null; retry_at: number | null; sync: SyncState | null };
+export type MigrationFull = { id: number; name: string; source_id: number; target_id: number; spec: MigrationSpec; schedule: Schedule | null; next_run: number | null; retry_at: number | null; marks: { source: string; value: string | null; updated: number }[]; sync: Sync | null };
+export type SyncState = "starting" | "copying" | "watching" | "failing" | "off";
+export type Sync = {
+  on: boolean; seconds: number; deletes: boolean; sweep: number; state: SyncState; actor: string; started: number; last_ok: number | null; last_change: number | null;
+  written: number; deleted: number; error: string | null; failures: number; took: number | null;
+  tables: Record<string, { written: number; deleted: number; last_change: number | null; note: string | null; whole: boolean; copying?: number }>;
+};
 export type PlanRow = { source: string; target: string; creates: boolean; mode: string; columns: number; problems: string[]; warnings: string[] };
 export type Param = { name: string; type: string; required?: boolean; default?: string; about?: string };
 export type Action = "read" | "add" | "change" | "delete";
