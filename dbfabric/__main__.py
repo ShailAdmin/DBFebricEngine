@@ -37,8 +37,8 @@ def main() -> None:
         print(security.setup_code(Store()) or "An account already exists, so no setup code is needed.")
     else:
         store = Store()
-        if not store.one("SELECT id FROM users WHERE username=?", args.username):
-            sys.exit(f"There is no account called {args.username}.")
+        if not store.one("SELECT id FROM users WHERE username=? AND source='local'", args.username):
+            sys.exit(f"There is no account with a password called {args.username}.")
         password = getpass.getpass("New password (at least 10 characters): ")
         if len(password) < 10:
             sys.exit("The password needs at least 10 characters.")

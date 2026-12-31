@@ -32,7 +32,7 @@ The installer prints the address and a setup code. Open the address, enter the c
 - Change the port: `sudo deploy/install.sh --port 9000`
 - Update: `git pull && sudo deploy/install.sh`. Your settings are kept.
 - Logs: `journalctl -u dbfabric -f`
-- Forgotten password: `sudo -u dbfabric sh -c 'cd /opt/dbfabric && DBFABRIC_DATA=/var/lib/dbfabric venv/bin/python -m dbfabric reset-password NAME'`
+- Forgotten admin password: `sudo -u dbfabric sh -c 'cd /opt/dbfabric && DBFABRIC_DATA=/var/lib/dbfabric venv/bin/python -m dbfabric reset-password NAME'`
 
 ### Turn on HTTPS
 
@@ -45,7 +45,33 @@ sudo deploy/install.sh --host 127.0.0.1                     # only nginx can rea
 sudo certbot --nginx -d data.example.com
 ```
 
-### Back up
+## Users and roles
+
+An admin adds people under **Users and sign-in**. Each new user gets a temporary password that has to be changed at the first sign-in.
+
+| | Reader | Maintainer | Admin |
+| --- | --- | --- | --- |
+| See databases, tables, migrations, endpoints and their history | Yes | Yes | Yes |
+| See rows of data and database sign-in details (never passwords) | No | Yes | Yes |
+| Connect databases, run migrations, create endpoints and API keys | No | Yes | Yes |
+| Manage users, roles and single sign-on | No | No | Yes |
+
+Role changes and turned-off accounts take effect at once. API keys belong to the app, not to a person, so they keep working when a user leaves. The app always keeps at least one admin who signs in with a password.
+
+### Single sign-on with Microsoft Entra ID (Azure AD)
+
+This needs HTTPS, because Microsoft only returns people to HTTPS addresses, and the server must be able to open `login.microsoftonline.com`.
+
+1. In the Microsoft Entra admin center, open **App registrations** and create one for accounts in your directory only.
+2. Add a redirect URI of type **Web**: `https://YOUR-ADDRESS/internal/sso/callback`
+3. Under **Certificates & secrets**, create a client secret and copy its value.
+4. Under **App roles**, create roles for users and groups with the values `Admin`, `Maintainer` and `Reader`.
+5. Under **Enterprise apps**, open the app, go to **Users and groups**, and assign people or groups to a role.
+6. In DB Fabric, open **Users and sign-in**, then **Single sign-on**, and enter the tenant ID, client ID, secret and address.
+
+Instead of app roles you can use the object IDs of security groups, if you add the groups claim to the ID token under **Token configuration**. People who sign in this way get their role from Entra ID each time, and are asked to sign in again after 12 hours. To cut someone off at once, turn their account off in DB Fabric as well.
+
+## Back up
 
 Everything the app stores is in `/var/lib/dbfabric`. Back up the whole folder and keep the copy safe: `secret.key` unlocks the saved database passwords.
 
@@ -81,7 +107,7 @@ python -m dbfabric serve            # http://127.0.0.1:8080, data in ./data
 cd web && npm ci && npm run dev     # live-reloading console
 npm run build                       # writes dbfabric/static, which is committed
 
-pytest tests/test_app.py            # needs no databases
+pytest tests                        # skips the tests that need databases
 tests/databases.sh up && DBFABRIC_LIVE=1 pytest tests -n 6
 ```
 

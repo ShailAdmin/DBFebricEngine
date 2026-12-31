@@ -1,17 +1,18 @@
 import { useEffect, useMemo, useState } from "react";
 import { type Call, type Column, type Connection, del, type EndpointFull, type EndpointRow, type EndpointSpec, get, type Param, post, put, type SchemaInfo, type Table, when } from "../api";
-import { Button, Confirm, Copy, Empty, Field, go, Icon, Input, Link, Loading, Notice, Page, Segmented, Select, setLeaveGuard, useData, useToast } from "../ui";
+import { Button, Confirm, Copy, Empty, Field, go, Icon, Input, Link, Loading, Notice, Page, Segmented, Select, setLeaveGuard, useCan, useData, useToast } from "../ui";
 import { Filters } from "./MigrationEditor";
 
 const q = encodeURIComponent;
 
 export function Endpoints() {
+  const can = useCan();
   const { data, error } = useData(() => get<EndpointRow[]>("/endpoints"), []);
   return (
-    <Page title="API endpoints" sub="Each one reads from a database and answers with the payload you define." actions={<Link to="/endpoints/new" className="btn main"><Icon name="plus" />Create an endpoint</Link>}>
+    <Page title="API endpoints" sub="Each one reads from a database and answers with the payload you define." actions={can && <Link to="/endpoints/new" className="btn main"><Icon name="plus" />Create an endpoint</Link>}>
       {error && <Notice>{error}</Notice>}
       {!data && !error && <Loading />}
-      {data?.length === 0 && <Empty title="No endpoints yet" action={<Link to="/endpoints/new" className="btn main">Create an endpoint</Link>}>Choose a table or write a query, name the fields, and other applications can call it.</Empty>}
+      {data?.length === 0 && <Empty title="No endpoints yet" action={can && <Link to="/endpoints/new" className="btn main">Create an endpoint</Link>}>Choose a table or write a query, name the fields, and other applications can call it.</Empty>}
       {!!data?.length && <div className="scroll"><table className="list">
         <thead><tr><th>Address</th><th>Name</th><th>Reads</th><th>Access</th><th>Last 24 hours</th></tr></thead>
         <tbody>{data.map((e) => <tr key={e.id}><td><Link to={`/endpoints/${e.id}`} className="strong path">{e.method} /api{e.path}</Link></td><td>{e.name}</td><td className="wrap">{e.reads} in {e.connection}</td>
@@ -40,6 +41,7 @@ export function EndpointEditor({ id }: { id: number | null }) {
 }
 
 function Editor({ conns, saved }: { conns: Connection[]; saved: EndpointFull | null }) {
+  const can = useCan();
   const [name, setName] = useState(saved?.name ?? "");
   const [method, setMethod] = useState(saved?.method ?? "GET");
   const [path, setPath] = useState(saved?.path ?? "/");
@@ -112,12 +114,12 @@ function Editor({ conns, saved }: { conns: Connection[]; saved: EndpointFull | n
   const field = (n: string) => spec.fields.find((f) => f.column === n);
   const setField = (n: string, patch: { name?: string }) => change({ fields: spec.fields.map((f) => (f.column === n ? { ...f, ...patch } : f)) });
   return (
-    <Page title={saved ? saved.name : "Create an endpoint"} actions={<>
+    <Page title={saved ? saved.name : "Create an endpoint"} actions={can && <>
       {saved && <Button kind="quiet" onClick={() => setDrop(true)}>Delete</Button>}
       <Button kind="main" busy={busy} disabled={!cid || !!payloadError || (!!saved && !dirty)} onClick={save}>{saved ? "Save changes" : "Create endpoint"}</Button></>}>
       {error && <Notice>{error}</Notice>}
       <div className="split">
-        <div className="form">
+        <fieldset className="form" disabled={!can}>
           <section className="panel">
             <h2>Address</h2>
             <div className="address"><Select aria-label="Method" value={method} options={[["GET", "GET"], ["POST", "POST"]]} onChange={(e) => { setMethod(e.target.value); setDirty(true); }} /><span>/api</span>
@@ -184,7 +186,7 @@ function Editor({ conns, saved }: { conns: Connection[]; saved: EndpointFull | n
             {payloadError && <Notice>This is not valid JSON yet: {payloadError}</Notice>}
             <dl className="vars">{VARS.map(([v, d]) => <div key={v}><dt><code>"{v}"</code></dt><dd>{d}</dd></div>)}</dl>
           </section>
-        </div>
+        </fieldset>
         <TryIt ready={cid > 0 && !payloadError} body={body} params={params} method={method} path={path} open={!!spec.public} />
       </div>
       {saved && <Calls id={saved.id} />}
@@ -219,6 +221,7 @@ function SqlBox({ cid, spec, params, change }: { cid: number; spec: EndpointSpec
 
 type Reply = { status: number; ms: number; count: number; body: unknown };
 function TryIt({ ready, body, params, method, path, open }: { ready: boolean; body: () => object; params: Param[]; method: string; path: string; open: boolean }) {
+  const can = useCan();
   const [values, setValues] = useState<Record<string, string>>({});
   const [reply, setReply] = useState<Reply | null>(null);
   const [error, setError] = useState("");
@@ -241,12 +244,12 @@ function TryIt({ ready, body, params, method, path, open }: { ready: boolean; bo
   const curl = [`curl ${quote(url)}`, ...(open ? [] : ["  -H 'X-API-Key: YOUR_KEY'"]), ...(method === "POST" ? ["  -H 'Content-Type: application/json'", `  -d ${quote(JSON.stringify(Object.fromEntries(rest.map((p) => [p.name, values[p.name]]))))}`] : [])].join(" \\\n");
   return (
     <aside className="try">
-      <h2>Try it</h2>
+      {can && <><h2>Try it</h2>
       <p className="help">Runs against the real database with what is on this page, saved or not.</p>
       {params.length > 0 && <div className="stack">{params.map((p) => <Field key={p.name} label={p.name + (p.required ? "" : " (optional)")}>{(f) => <Input id={f} value={values[p.name] ?? ""} placeholder={p.default ?? ""} onChange={(e) => setValues((v) => ({ ...v, [p.name]: e.target.value }))} onKeyDown={(e) => e.key === "Enter" && ready && send()} />}</Field>)}</div>}
       <Button kind="main" icon="play" busy={busy} disabled={!ready} onClick={send}>Send request</Button>
       {error && <Notice>{error}</Notice>}
-      {reply && <div className="reply"><header><span className={"status " + (reply.status < 300 ? "good" : "bad")}>{reply.status}</span><span>{reply.ms} ms</span><span>{reply.count} {reply.count === 1 ? "record" : "records"}</span></header><pre tabIndex={0}>{JSON.stringify(reply.body, null, 2)}</pre></div>}
+      {reply && <div className="reply"><header><span className={"status " + (reply.status < 300 ? "good" : "bad")}>{reply.status}</span><span>{reply.ms} ms</span><span>{reply.count} {reply.count === 1 ? "record" : "records"}</span></header><pre tabIndex={0}>{JSON.stringify(reply.body, null, 2)}</pre></div>}</>}
       <div className="curl"><header><h3>Call it from anywhere</h3><Copy text={curl} /></header><pre tabIndex={0}>{curl}</pre></div>
     </aside>
   );

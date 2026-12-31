@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { ago, type Connection, type EndpointRow, get, type Migration } from "../api";
-import { Empty, Link, Loading, Notice, Page, Status, type Thread, Threads, useData } from "../ui";
+import { Empty, Link, Loading, Notice, Page, Status, type Thread, Threads, useCan, useData } from "../ui";
 
 export function Overview() {
   const { data, error } = useData(() => Promise.all([get<Connection[]>("/connections"), get<Migration[]>("/migrations"), get<EndpointRow[]>("/endpoints")]), []);
+  const can = useCan();
   const [focus, setFocus] = useState<string | null>(null);
   if (error) return <Page title="Overview"><Notice>{error}</Notice></Page>;
   if (!data) return <Page title="Overview"><Loading /></Page>;
@@ -11,7 +12,7 @@ export function Overview() {
   if (!dbs.length) {
     return (
       <Page title="Overview">
-        <Empty title="Connect your first database" action={<Link to="/databases?add" className="btn main">Connect a database</Link>}>
+        <Empty title="Connect your first database" action={can && <Link to="/databases?add" className="btn main">Connect a database</Link>}>
           Add the databases you want to copy from, copy to, or read through an API. Then set up a migration or an endpoint between them.
         </Empty>
       </Page>
@@ -48,7 +49,7 @@ export function Overview() {
                 {m.last_run && <Status value={m.last_run.status} />}
               </Link></li>
             ))}
-          </ul> : <p className="none">No migrations yet. <Link to="/migrations/new">Set one up</Link></p>}
+          </ul> : <p className="none">No migrations yet. {can && <Link to="/migrations/new">Set one up</Link>}</p>}
           <h2>API endpoints</h2>
           {ends.length ? <ul>
             {ends.map((e) => (
@@ -57,7 +58,7 @@ export function Overview() {
                 {e.errors > 0 && <span className="status bad">{e.errors} failed</span>}
               </Link></li>
             ))}
-          </ul> : <p className="none">No endpoints yet. <Link to="/endpoints/new">Create one</Link></p>}
+          </ul> : <p className="none">No endpoints yet. {can && <Link to="/endpoints/new">Create one</Link>}</p>}
         </section>
         <section>
           <h2>Copied into</h2>

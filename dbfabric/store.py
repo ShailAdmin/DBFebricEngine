@@ -33,6 +33,22 @@ CREATE INDEX IF NOT EXISTS calls_by_endpoint ON calls(endpoint_id, at);
 """
 KEEP_CALLS = 20000
 
+# Changes made after the first release, applied once each, in order. Never edit an
+# entry that has shipped: installed copies have already run it.
+UPGRADES = [
+    """
+    ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'reader';
+    ALTER TABLE users ADD COLUMN source TEXT NOT NULL DEFAULT 'local';
+    ALTER TABLE users ADD COLUMN external_id TEXT;
+    ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE users ADD COLUMN must_change INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE users ADD COLUMN last_login REAL;
+    UPDATE users SET role = 'admin';
+    CREATE UNIQUE INDEX users_external ON users(source, external_id) WHERE external_id IS NOT NULL;
+    CREATE TABLE settings (name TEXT PRIMARY KEY, value BLOB NOT NULL);
+    """,
+]
+
 
 def data_dir() -> Path:
     path = Path(os.environ.get("DBFABRIC_DATA", "data")).resolve()
@@ -55,6 +71,9 @@ class Store:
         self.db.row_factory = sqlite3.Row
         self.lock = threading.RLock()
         self.db.executescript("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;" + SCHEMA)
+        for number, script in enumerate(UPGRADES, 1):
+            if self.db.execute("PRAGMA user_version").fetchone()[0] < number:
+                self.db.executescript(f"BEGIN IMMEDIATE; {script} PRAGMA user_version = {number}; COMMIT;")
 
     def all(self, sql: str, *args: Any) -> list[dict]:
         with self.lock:
@@ -68,6 +87,14 @@ class Store:
     def run(self, sql: str, *args: Any) -> int:
         with self.lock:
             return self.db.execute(sql, args).lastrowid
+
+    def setting(self, name: str) -> dict | None:
+        """A stored setting. Settings are encrypted, because some hold secrets."""
+        row = self.one("SELECT value FROM settings WHERE name=?", name)
+        return json.loads(self.fernet.decrypt(row["value"])) if row else None
+
+    def save_setting(self, name: str, value: dict) -> None:
+        self.run("INSERT INTO settings(name, value) VALUES (?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value", name, self.seal(value))
 
     # ---- connections ----------------------------------------------------
     def seal(self, secrets: dict) -> bytes:

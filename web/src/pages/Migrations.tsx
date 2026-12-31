@@ -1,14 +1,15 @@
 import { useEffect, useState } from "react";
 import { ago, type Connection, del, get, type Migration, type MigrationFull, post, type Run, took, when } from "../api";
-import { Button, Confirm, Empty, Icon, Link, Loading, Notice, Page, Status, go, useData, useToast } from "../ui";
+import { Button, Confirm, Empty, Icon, Link, Loading, Notice, Page, Status, go, useCan, useData, useToast } from "../ui";
 
 export function Migrations() {
+  const can = useCan();
   const { data, error } = useData(() => get<Migration[]>("/migrations"), []);
   return (
-    <Page title="Migrations" sub="Copy the tables and columns you choose from one database to another." actions={<Link to="/migrations/new" className="btn main"><Icon name="plus" />Set up a migration</Link>}>
+    <Page title="Migrations" sub="Copy the tables and columns you choose from one database to another." actions={can && <Link to="/migrations/new" className="btn main"><Icon name="plus" />Set up a migration</Link>}>
       {error && <Notice>{error}</Notice>}
       {!data && !error && <Loading />}
-      {data?.length === 0 && <Empty title="No migrations yet" action={<Link to="/migrations/new" className="btn main">Set up a migration</Link>}>Pick a source and a target, choose tables and columns, and run it as often as you like.</Empty>}
+      {data?.length === 0 && <Empty title="No migrations yet" action={can && <Link to="/migrations/new" className="btn main">Set up a migration</Link>}>Pick a source and a target, choose tables and columns, and run it as often as you like.</Empty>}
       {!!data?.length && <div className="scroll"><table className="list">
         <thead><tr><th>Name</th><th>From and to</th><th>Tables</th><th>Last run</th></tr></thead>
         <tbody>{data.map((m) => <tr key={m.id}><td><Link to={`/migrations/${m.id}`} className="strong">{m.name}</Link></td>
@@ -22,6 +23,7 @@ export function Migrations() {
 const LIVE = new Set(["queued", "running"]);
 
 export function MigrationPage({ id }: { id: number }) {
+  const can = useCan();
   const mig = useData(() => get<MigrationFull>(`/migrations/${id}`), [id]);
   const conns = useData(() => get<Connection[]>("/connections"), []);
   const [runs, setRuns] = useState<Run[] | null>(null);
@@ -57,14 +59,14 @@ export function MigrationPage({ id }: { id: number }) {
   const run = runs?.find((r) => r.id === shown) ?? runs?.[0];
   return (
     <Page title={m?.name ?? "…"} sub={m && <span className="ends"><b className="src">{name(m.source_id)}</b><i /><b className="dst">{name(m.target_id)}</b></span>} actions={<>
-      <Button kind="quiet" disabled={live} onClick={() => setAsk("drop")}>Delete</Button>
-      <Link to={`/migrations/${id}/edit`} className="btn"><Icon name="edit" />Change mapping</Link>
-      {live ? <Button icon="stop" onClick={async () => { await post(`/runs/${runs!.find((r) => LIVE.has(r.status))!.id}/stop`); toast("Stopping after the current batch"); }}>Stop</Button>
+      {can && <Button kind="quiet" disabled={live} onClick={() => setAsk("drop")}>Delete</Button>}
+      <Link to={`/migrations/${id}/edit`} className="btn">{can && <Icon name="edit" />}{can ? "Change mapping" : "See the mapping"}</Link>
+      {!can ? null : live ? <Button icon="stop" onClick={async () => { await post(`/runs/${runs!.find((r) => LIVE.has(r.status))!.id}/stop`); toast("Stopping after the current batch"); }}>Stop</Button>
         : <Button kind="main" icon="play" busy={busy} onClick={() => (wiped.length ? setAsk("run") : start())}>Run now</Button>}
     </>}>
       {error && <Notice>{error}</Notice>}
       {!runs && !error && <Loading />}
-      {runs?.length === 0 && <Empty title="Ready to run" action={null}>{m?.spec.tables.length} {m?.spec.tables.length === 1 ? "table is" : "tables are"} mapped. Progress for each table shows here once you run it.</Empty>}
+      {runs?.length === 0 && <Empty title="Ready to run" action={null}>{m?.spec.tables.length} {m?.spec.tables.length === 1 ? "table is" : "tables are"} mapped. Progress for each table shows here once it runs.</Empty>}
       {run && (
         <section className="run">
           <header><Status value={run.status} /><span>{run.started ? `Started ${when(run.started)}, ${run.finished ? "took" : "running for"} ${took(run)}` : "Waiting to start"}</span></header>

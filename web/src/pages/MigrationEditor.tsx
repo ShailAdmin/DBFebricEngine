@@ -3,7 +3,7 @@ import {
   type Column, type Connection, get, type MapColumn, type MapTable, type MigrationFull, type MigrationSpec, NO_VALUE, OPS, type PlanRow, post, put, type RowFilter,
   type SchemaInfo, type Table,
 } from "../api";
-import { Button, Dialog, Field, go, Icon, Input, Loading, Notice, Page, Select, setLeaveGuard, Threads, useData, useToast } from "../ui";
+import { Button, Dialog, Field, go, Icon, Input, Loading, Notice, Page, Select, setLeaveGuard, Threads, useCan, useData, useToast } from "../ui";
 
 const KINDS: [string, string][] = [
   ["integer", "Whole number"], ["decimal", "Exact decimal"], ["float", "Floating point"], ["boolean", "Yes or no"], ["string", "Short text"], ["text", "Long text"],
@@ -29,6 +29,7 @@ export function MigrationEditor({ id }: { id: number | null }) {
 }
 
 function Editor({ conns, saved }: { conns: Connection[]; saved: MigrationFull | null }) {
+  const can = useCan();
   const asked = Number(new URLSearchParams(location.search).get("from")) || 0;
   const [name, setName] = useState(saved?.name ?? "");
   const [from, setFrom] = useState(saved?.source_id ?? asked);
@@ -92,12 +93,12 @@ function Editor({ conns, saved }: { conns: Connection[]; saved: MigrationFull | 
   const ready = from > 0 && to > 0 && spec.tables.length > 0;
   const problems = plan?.filter((p) => p.problems.length).length ?? 0;
   return (
-    <Page title={saved ? `Change ${saved.name}` : "Set up a migration"} actions={<>
+    <Page title={!can ? saved?.name ?? "Migration" : saved ? `Change ${saved.name}` : "Set up a migration"} actions={can && <>
       <Button disabled={!ready} busy={busy === "check"} onClick={() => act("check")}>Check the plan</Button>
       <Button kind="main" disabled={!ready} busy={busy === "save"} onClick={() => act("save")}>Save migration</Button>
     </>}>
       {error && <Notice>{error}</Notice>}
-      <div className="route">
+      <fieldset className="route" disabled={!can}>
         <div className="end src">
           <Field label="Copy from">{(f) => <Select id={f} value={String(from)} options={options("Choose the source")} onChange={(e) => { setFrom(+e.target.value); setOpen(null); change({ ...spec, source_schema: undefined, tables: [] }); }} />}</Field>
           {!!src.data && src.data.schemas.length > 1 && <Field label="Schema">{(f) => <Select id={f} value={srcSchema} options={src.data!.schemas.map((s) => [s, s])} onChange={(e) => { setOpen(null); change({ ...spec, source_schema: e.target.value, tables: [] }); }} />}</Field>}
@@ -107,7 +108,7 @@ function Editor({ conns, saved }: { conns: Connection[]; saved: MigrationFull | 
           {!!dst.data && dst.data.schemas.length > 1 && <Field label="Schema">{(f) => <Select id={f} value={dstSchema} options={dst.data!.schemas.map((s) => [s, s])} onChange={(e) => change({ ...spec, target_schema: e.target.value, tables: spec.tables.map((t) => ({ ...t, columns: null })) })} />}</Field>}
         </div>
         <Field label="Name">{(f) => <Input id={f} value={name} maxLength={80} placeholder={from && to ? `${label(from)} to ${label(to)}` : "Name this migration"} onChange={(e) => { setName(e.target.value); setDirty(true); }} />}</Field>
-      </div>
+      </fieldset>
       {conns.length === 0 && <Notice tone="info">Connect at least one database first.</Notice>}
       {src.error && <Notice>Source: {src.error}</Notice>}
       {dst.error && <Notice>Target: {dst.error}</Notice>}
@@ -118,14 +119,14 @@ function Editor({ conns, saved }: { conns: Connection[]; saved: MigrationFull | 
             <Input type="search" aria-label="Find a table" placeholder="Find a table" value={find} onChange={(e) => setFind(e.target.value)} />
             {srcTables.error && <Notice>{srcTables.error}</Notice>}
             {!srcTables.data && !srcTables.error && <Loading />}
-            {all.length > 0 && <label className="check all"><input type="checkbox" checked={all.every((t) => picked.has(t.name))} ref={(el) => { if (el) el.indeterminate = all.some((t) => picked.has(t.name)) && !all.every((t) => picked.has(t.name)); }}
+            {all.length > 0 && <label className="check all"><input type="checkbox" disabled={!can} checked={all.every((t) => picked.has(t.name))} ref={(el) => { if (el) el.indeterminate = all.some((t) => picked.has(t.name)) && !all.every((t) => picked.has(t.name)); }}
               onChange={(e) => toggle(all.map((t) => t.name), e.target.checked)} />{spec.tables.length} of {srcTables.data!.length} tables selected</label>}
             <ul>{all.map((t) => <li key={t.name} className="pick">
-              <input type="checkbox" aria-label={`Copy ${t.name}`} checked={picked.has(t.name)} onChange={(e) => toggle([t.name], e.target.checked)} />
-              <button className={open === t.name ? "on" : ""} onClick={() => (picked.has(t.name) ? setOpen(t.name) : toggle([t.name], true))}>{t.name}{t.kind === "view" && <span className="tag">View</span>}</button></li>)}</ul>
+              <input type="checkbox" aria-label={`Copy ${t.name}`} disabled={!can} checked={picked.has(t.name)} onChange={(e) => toggle([t.name], e.target.checked)} />
+              <button className={open === t.name ? "on" : ""} onClick={() => (picked.has(t.name) ? setOpen(t.name) : can && toggle([t.name], true))}>{t.name}{t.kind === "view" && <span className="tag">View</span>}</button></li>)}</ul>
           </aside>
           {current && dstTables.data
-            ? <Mapping key={current.source} table={current} from={from} to={to} srcSchema={srcSchema} dstSchema={dstSchema} targets={dstTables.data} onChange={(p) => update(current.source, p)} />
+            ? <fieldset disabled={!can}><Mapping key={current.source} table={current} from={from} to={to} srcSchema={srcSchema} dstSchema={dstSchema} targets={dstTables.data} onChange={(p) => can && update(current.source, p)} /></fieldset>
             : <section className="tableview"><p className="none">Tick the tables you want to copy. Select one to choose its columns.</p></section>}
         </div>
       )}

@@ -3,7 +3,7 @@ import "@fontsource-variable/spline-sans-mono";
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { get, post } from "./api";
-import { Account } from "./pages/Account";
+import { Account, PasswordForm } from "./pages/Account";
 import { Databases, DatabasePage } from "./pages/Databases";
 import { EndpointEditor, Endpoints } from "./pages/Endpoints";
 import { Keys } from "./pages/Keys";
@@ -11,17 +11,18 @@ import { MigrationEditor } from "./pages/MigrationEditor";
 import { MigrationPage, Migrations } from "./pages/Migrations";
 import { Overview } from "./pages/Overview";
 import { SignIn } from "./pages/SignIn";
+import { Users } from "./pages/Users";
 import "./styles.css";
-import { Empty, go, Icon, Link, Loading, Notice, Toasts, usePath } from "./ui";
+import { Empty, go, Icon, Link, Loading, Notice, type Role, RoleCtx, Toasts, usePath } from "./ui";
 
-export type Session = { user: string | null; setup: boolean; version: string };
+export type Session = { user: string | null; role: Role | null; source: "local" | "entra" | null; must_change: boolean; sso: boolean; setup: boolean; version: string };
 
 const NAV: [string, string, string][] = [
   ["/", "Overview", "home"], ["/databases", "Databases", "database"], ["/migrations", "Migrations", "move"],
   ["/endpoints", "API endpoints", "api"], ["/keys", "API keys", "key"],
 ];
 
-function screen(path: string) {
+function screen(path: string, session: Session) {
   const [, area, id, sub] = path.split("/");
   if (!area) return <Overview />;
   if (area === "databases") return id ? <DatabasePage key={id} id={+id} /> : <Databases />;
@@ -31,8 +32,9 @@ function screen(path: string) {
     return id ? <MigrationPage key={id} id={+id} /> : <Migrations />;
   }
   if (area === "endpoints") return id ? <EndpointEditor key={id} id={id === "new" ? null : +id} /> : <Endpoints />;
+  if (area === "users" && session.role === "admin") return <Users me={session.user!} />;
   if (area === "keys") return <Keys />;
-  if (area === "account") return <Account />;
+  if (area === "account") return <Account session={session} />;
   return <Empty title="This page does not exist" action={<Link to="/" className="btn">Go to the overview</Link>}>The address may be old, or the item was deleted.</Empty>;
 }
 
@@ -52,7 +54,12 @@ function App() {
   if (error) return <main className="bare"><Notice>{error}</Notice></main>;
   if (!session) return <main className="bare"><Loading /></main>;
   if (!session.user) return <SignIn session={session} onDone={load} />;
+  if (session.must_change) return (
+    <main className="bare stack"><h1>Choose your own password</h1><p className="none">You signed in with a temporary password. Pick a new one to continue.</p><PasswordForm label="Set password" onDone={load} /></main>
+  );
+  const nav = session.role === "admin" ? [...NAV, ["/users", "Users and sign-in", "users"]] : NAV;
   return (
+    <RoleCtx.Provider value={session.role ?? "reader"}>
     <div className="shell">
       <nav className={"side" + (open ? " open" : "")} aria-label="Main">
         <div className="brand">
@@ -60,7 +67,7 @@ function App() {
           <button className="plain burger" aria-label="Menu" aria-expanded={open} onClick={() => setOpen(!open)}><Icon name="menu" /></button>
         </div>
         <ul>
-          {NAV.map(([to, label, icon]) => {
+          {nav.map(([to, label, icon]) => {
             const on = to === "/" ? path === "/" : path.startsWith(to);
             return <li key={to}><Link to={to} className={on ? "on" : ""} aria-current={on ? "page" : undefined}><Icon name={icon} />{label}</Link></li>;
           })}
@@ -70,8 +77,9 @@ function App() {
           <button className="plain" onClick={async () => { await post("/logout"); go("/"); load(); }}>Sign out</button>
         </div>
       </nav>
-      <main id="main">{screen(path)}</main>
+      <main id="main">{screen(path, session)}</main>
     </div>
+    </RoleCtx.Provider>
   );
 }
 

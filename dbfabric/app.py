@@ -8,15 +8,16 @@ import sqlite3
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
+from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
-from . import __version__, security, serve
+from . import __version__, security, serve, sso
 from . import types as T
 from .connectors import BY_ID, ENGINES, ConnectorError, explain, open_connector, secret_names
 from .migrate import Runner, build_plans
@@ -43,6 +44,19 @@ class LoginIn(BaseModel):
 class PasswordIn(BaseModel):
     current: str
     new: str = Field(min_length=10, max_length=200)
+
+
+Role = Literal["reader", "maintainer", "admin"]
+
+
+class UserIn(BaseModel):
+    username: str = Field(min_length=1, max_length=120)
+    role: Role
+
+
+class UserEdit(BaseModel):
+    role: Role | None = None
+    disabled: bool | None = None
 
 
 class ConnectionIn(BaseModel):
@@ -87,6 +101,7 @@ def create_app(store: Store | None = None) -> FastAPI:
     pool = Pool(store)
     runner = Runner(store, pool)
     throttle = security.Throttle()
+    entra = sso.Entra(store)
     code = security.setup_code(store)
     if code:
         log.warning("No account exists yet. Open the app and use setup code %s", code)
@@ -129,14 +144,27 @@ def create_app(store: Store | None = None) -> FastAPI:
             response.headers["Cache-Control"] = "no-store"
         return response
 
-    def user(request: Request) -> dict:
+    def anyone(request: Request) -> dict:
         found = security.session_user(store, request.cookies.get(COOKIE))
         if not found:
             raise HTTPException(401, "Please sign in.")
         return found
 
-    def signed_in(request: Request, token: str) -> JSONResponse:
-        r = JSONResponse({"ok": True})
+    def need(role: str):
+        def check(request: Request, me: dict = Depends(anyone)) -> dict:
+            if me["must_change"]:
+                raise HTTPException(403, "Choose a new password first.")
+            # Looking needs the given role. Anything that changes or runs something needs at least a maintainer.
+            wanted = role if request.method == "GET" or role == "admin" else "maintainer"
+            if not security.allows(me["role"], wanted):
+                raise HTTPException(403, f"Your role is {me['role']}. This needs the {wanted} role.")
+            return me
+        return check
+
+    user, maintainer, admin = need("reader"), need("maintainer"), need("admin")
+
+    def signed_in(request: Request, token: str, r: Response | None = None) -> Response:
+        r = r or JSONResponse({"ok": True})
         r.set_cookie(COOKIE, token, max_age=security.SESSION_SECONDS, httponly=True, samesite="strict",
                      secure=request.url.scheme == "https", path="/internal")
         return r
@@ -145,7 +173,8 @@ def create_app(store: Store | None = None) -> FastAPI:
     @app.get("/internal/session")
     def session(request: Request):
         found = security.session_user(store, request.cookies.get(COOKIE))
-        return {"user": found["username"] if found else None, "setup": store.one("SELECT id FROM users LIMIT 1") is None, "version": __version__}
+        return {"user": found["username"] if found else None, "role": found["role"] if found else None, "source": found["source"] if found else None,
+                "must_change": bool(found and found["must_change"]), "sso": sso.settings(store)["enabled"], "setup": store.one("SELECT id FROM users LIMIT 1") is None, "version": __version__}
 
     @app.post("/internal/setup")
     def setup(body: SetupIn, request: Request):
@@ -158,7 +187,7 @@ def create_app(store: Store | None = None) -> FastAPI:
         if not security.hmac.compare_digest(body.code.strip().encode(), expected.encode()):
             throttle.failed(who)
             raise HTTPException(400, "That setup code is not right. The installer printed it, and it is in the setup-code file in the data folder.")
-        uid = security.create_user(store, body.username.strip(), body.password)
+        uid = security.create_user(store, body.username.strip(), body.password, "admin")
         security.setup_code(store)
         return signed_in(request, security.open_session(store, uid))
 
@@ -182,12 +211,127 @@ def create_app(store: Store | None = None) -> FastAPI:
         return r
 
     @app.post("/internal/password")
-    def password(body: PasswordIn, request: Request, me: dict = Depends(user)):
+    def password(body: PasswordIn, request: Request, me: dict = Depends(anyone)):
+        if me["source"] != "local":
+            raise HTTPException(400, "Your password is managed by Microsoft Entra ID.")
         row = store.one("SELECT * FROM users WHERE id=?", me["id"])
         if not security.verify_password(body.current, row["password"]):
             raise HTTPException(400, "The current password is not right.")
-        store.run("UPDATE users SET password=? WHERE id=?", security.hash_password(body.new), me["id"])
+        if body.new == body.current:
+            raise HTTPException(400, "Choose a password that differs from the current one.")
+        store.run("UPDATE users SET password=?, must_change=0 WHERE id=?", security.hash_password(body.new), me["id"])
         store.run("DELETE FROM sessions WHERE user_id=? AND token<>?", me["id"], security.sha(request.cookies[COOKIE]))
+        return {"ok": True}
+
+    # ---- single sign-on -------------------------------------------------
+    def back_with(problem: str) -> Response:
+        """Return to the sign-in page with a message. A cookie, so that a link cannot put words on our page."""
+        r = RedirectResponse("/", 303)
+        r.set_cookie("dbfabric_problem", quote(problem), max_age=60, samesite="lax")
+        return r
+
+    @app.get("/internal/sso/start")
+    def sso_start(request: Request):
+        try:
+            address, browser = entra.begin()
+        except sso.SsoError as exc:
+            return back_with(str(exc))
+        r = RedirectResponse(address, 303)
+        # Lax, because the browser comes back from Microsoft's site.
+        r.set_cookie("dbfabric_sso", browser, max_age=sso.PENDING_SECONDS, httponly=True, samesite="lax", secure=request.url.scheme == "https", path="/internal/sso")
+        return r
+
+    @app.get("/internal/sso/callback")
+    def sso_callback(request: Request):
+        try:
+            token = entra.finish(dict(request.query_params), request.cookies.get("dbfabric_sso"))
+            r = signed_in(request, token, RedirectResponse("/", 303))
+        except sso.SsoError as exc:
+            log.info("single sign-on refused: %s", exc)
+            r = back_with(str(exc))
+        r.delete_cookie("dbfabric_sso", path="/internal/sso")
+        return r
+
+    def shown_sso() -> dict:
+        c = sso.settings(store)
+        return {**{k: v for k, v in c.items() if k != "client_secret"}, "has_secret": bool(c["client_secret"])}
+
+    @app.get("/internal/sso/settings")
+    def sso_settings(_: dict = Depends(admin)):
+        return shown_sso()
+
+    @app.put("/internal/sso/settings")
+    def save_sso(body: dict[str, Any], _: dict = Depends(admin)):
+        old = sso.settings(store)
+        try:
+            c = sso.validate({**body, "client_secret": body.get("client_secret") or old["client_secret"]})
+            if c["enabled"]:
+                entra.discover(c["tenant"])
+        except sso.SsoError as exc:
+            raise HTTPException(400, str(exc)) from None
+        store.save_setting(sso.SETTING, c)
+        return shown_sso()
+
+    # ---- users ----------------------------------------------------------
+    @app.get("/internal/users")
+    def users(_: dict = Depends(admin)):
+        return store.all("SELECT id, username, role, source, disabled, must_change, created, last_login FROM users ORDER BY username COLLATE NOCASE")
+
+    def keep_an_admin(uid: int) -> None:
+        """Someone must always be able to get in with a password, even when single sign-on breaks."""
+        if not store.one("SELECT id FROM users WHERE role='admin' AND source='local' AND disabled=0 AND id<>?", uid):
+            raise HTTPException(409, "This is the last admin who signs in with a password. Create another one first.")
+
+    def is_key_admin(row: dict) -> bool:
+        return row["role"] == "admin" and row["source"] == "local" and not row["disabled"]
+
+    @app.post("/internal/users")
+    def add_user(body: UserIn, _: dict = Depends(admin)):
+        password = security.temporary_password()
+        try:
+            uid = security.create_user(store, body.username.strip(), password, body.role, must_change=True)
+        except sqlite3.IntegrityError:
+            raise HTTPException(409, f"There is already an account called “{body.username.strip()}”.") from None
+        return {"id": uid, "password": password}
+
+    @app.put("/internal/users/{uid}")
+    def edit_user(uid: int, body: UserEdit, _: dict = Depends(admin)):
+        with store.lock:
+            row = existing("users", uid, "account")
+            if body.role and body.role != row["role"]:
+                if row["source"] != "local":
+                    raise HTTPException(400, "This person's role comes from Entra ID. Change it there. It applies at their next sign-in.")
+                if is_key_admin(row):
+                    keep_an_admin(uid)
+                store.run("UPDATE users SET role=? WHERE id=?", body.role, uid)
+            if body.disabled is not None and body.disabled != bool(row["disabled"]):
+                if body.disabled and is_key_admin(row):
+                    keep_an_admin(uid)
+                store.run("UPDATE users SET disabled=? WHERE id=?", int(body.disabled), uid)
+                store.run("DELETE FROM sessions WHERE user_id=?", uid)
+        return {"ok": True}
+
+    @app.post("/internal/users/{uid}/reset")
+    def reset_user(uid: int, me: dict = Depends(admin)):
+        row = existing("users", uid, "account")
+        if row["source"] != "local":
+            raise HTTPException(400, "This person signs in with Entra ID and has no password here.")
+        if uid == me["id"]:
+            raise HTTPException(400, "Change your own password on the Account page.")
+        password = security.temporary_password()
+        store.run("UPDATE users SET password=?, must_change=1 WHERE id=?", security.hash_password(password), uid)
+        store.run("DELETE FROM sessions WHERE user_id=?", uid)
+        return {"password": password}
+
+    @app.delete("/internal/users/{uid}")
+    def drop_user(uid: int, me: dict = Depends(admin)):
+        with store.lock:
+            row = existing("users", uid, "account")
+            if uid == me["id"]:
+                raise HTTPException(400, "You cannot delete your own account.")
+            if is_key_admin(row):
+                keep_an_admin(uid)
+            store.run("DELETE FROM users WHERE id=?", uid)
         return {"ok": True}
 
     # ---- connections ----------------------------------------------------
@@ -253,8 +397,12 @@ def create_app(store: Store | None = None) -> FastAPI:
         return ENGINES
 
     @app.get("/internal/connections")
-    def connections(_: dict = Depends(user)):
-        return [public(r) for r in store.all("SELECT * FROM connections ORDER BY name COLLATE NOCASE")]
+    def connections(me: dict = Depends(user)):
+        out = [public(r) for r in store.all("SELECT * FROM connections ORDER BY name COLLATE NOCASE")]
+        if not security.allows(me["role"], "maintainer"):
+            for c in out:  # sign-in details are only for people who manage connections
+                c.update(config={}, saved_secrets=[], message=None)
+        return out
 
     @app.post("/internal/connections/test")
     def test_connection(body: ConnectionIn, id: int | None = None, _: dict = Depends(user)):
@@ -329,7 +477,7 @@ def create_app(store: Store | None = None) -> FastAPI:
         return reach(cid, lambda c: [x.as_dict() for x in c.columns(schema or c.default_schema(), table, fresh=True)])
 
     @app.get("/internal/connections/{cid}/rows")
-    def rows(cid: int, table: str, schema: str | None = None, _: dict = Depends(user)):
+    def rows(cid: int, table: str, schema: str | None = None, _: dict = Depends(maintainer)):
         def look(c):
             space = schema or c.default_schema()
             names = [x.name for x in c.columns(space, table)]

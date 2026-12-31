@@ -34,6 +34,15 @@ export function Link({ to, children, className, ...rest }: { to: string; childre
   );
 }
 
+// ---- roles -----------------------------------------------------------------
+export type Role = "reader" | "maintainer" | "admin";
+const RANK: Record<Role, number> = { reader: 0, maintainer: 1, admin: 2 };
+export const RoleCtx = createContext<Role>("reader");
+/** Whether the signed-in person may do something. The server checks again. */
+export function useCan(needed: Role = "maintainer") {
+  return RANK[useContext(RoleCtx)] >= RANK[needed];
+}
+
 // ---- data ------------------------------------------------------------------
 export function useData<T>(load: () => Promise<T>, deps: unknown[]): { data: T | null; error: string | null; reload: () => void; loading: boolean } {
   const [state, set] = useState<{ data: T | null; error: string | null; loading: boolean }>({ data: null, error: null, loading: true });
@@ -83,7 +92,7 @@ const PATHS: Record<string, string> = {
   stop: "M4.500 4.500h7v7h-7z", copy: "M5.500 5.500V3h7.500v7.500h-2.500M3 5.500h7.500V13H3z", check: "M3 8.500l3.200 3L13 4.500", edit: "M3 13l.7-3L10.500 3.200l2.300 2.300L6 12.300z",
   database: "M3 4.200C3 3 5.200 2.200 8 2.200s5 .8 5 2-2.200 2-5 2-5-.8-5-2zM3 4.200v7.600c0 1.200 2.200 2 5 2s5-.8 5-2V4.200M3 8c0 1.200 2.200 2 5 2s5-.8 5-2",
   move: "M2 5h9M8.500 2.500L11 5 8.500 7.500M14 11H5M7.500 8.500L5 11l2.500 2.500", api: "M5.500 3.500L2 8l3.500 4.500M10.500 3.500L14 8l-3.500 4.500", key: "M9.500 9.500a3.300 3.300 0 1 0-3-3L2.500 10.500V13H5v-1.500h1.500V10l.5-.5z",
-  home: "M2.500 7.500L8 3l5.500 4.500M4 6.500V13h8V6.500", user: "M8 8a2.600 2.600 0 1 0 0-5.200A2.600 2.600 0 0 0 8 8zM3 13.500c.4-2.500 2.400-4 5-4s4.600 1.500 5 4", down: "M4 6.500l4 4 4-4", menu: "M2.500 4.500h11M2.500 8h11M2.500 11.500h11",
+  home: "M2.500 7.500L8 3l5.500 4.500M4 6.500V13h8V6.500", users: "M6 7.500a2.300 2.300 0 1 0 0-4.600 2.300 2.300 0 0 0 0 4.600zM1.800 13c.3-2.200 2-3.500 4.200-3.500s3.900 1.300 4.200 3.500M10.500 3.200a2.300 2.300 0 0 1 0 4.200M12 9.800c1.300.5 2.100 1.600 2.300 3.200", user: "M8 8a2.600 2.600 0 1 0 0-5.200A2.600 2.600 0 0 0 8 8zM3 13.500c.4-2.500 2.400-4 5-4s4.600 1.500 5 4", down: "M4 6.500l4 4 4-4", menu: "M2.500 4.500h11M2.500 8h11M2.500 11.500h11",
 };
 export function Icon({ name }: { name: string }) {
   return <svg className="icon" viewBox="0 0 16 16" aria-hidden="true"><path d={PATHS[name]} /></svg>;

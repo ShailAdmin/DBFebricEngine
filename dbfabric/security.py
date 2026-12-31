@@ -70,28 +70,45 @@ def setup_code(store: Store) -> str | None:
     return path.read_text().strip()
 
 
-def create_user(store: Store, username: str, password: str) -> int:
-    return store.run("INSERT INTO users(username, password, created) VALUES (?,?,?)", username, hash_password(password), time.time())
+ROLES = ("reader", "maintainer", "admin")  # each one can do everything the ones before it can
+
+
+def allows(role: str, needed: str) -> bool:
+    return ROLES.index(role) >= ROLES.index(needed)
+
+
+def temporary_password() -> str:
+    letters = "abcdefghjkmnpqrstuvwxyz23456789"  # nothing that reads like something else
+    return "-".join("".join(secrets.choice(letters) for _ in range(5)) for _ in range(3))
+
+
+def create_user(store: Store, username: str, password: str, role: str, must_change: bool = False) -> int:
+    return store.run("INSERT INTO users(username, password, created, role, must_change) VALUES (?,?,?,?,?)",
+                     username, hash_password(password), time.time(), role, int(must_change))
 
 
 def login(store: Store, username: str, password: str) -> str | None:
-    user = store.one("SELECT * FROM users WHERE username=?", username)
-    if not verify_password(password, user["password"] if user else _DUMMY) or not user:
+    user = store.one("SELECT * FROM users WHERE username=? AND source='local'", username)
+    if not verify_password(password, user["password"] if user else _DUMMY) or not user or user["disabled"]:
         return None
     return open_session(store, user["id"])
 
 
-def open_session(store: Store, user_id: int) -> str:
+def open_session(store: Store, user_id: int, seconds: float = SESSION_SECONDS) -> str:
     token = secrets.token_urlsafe(32)
-    store.run("DELETE FROM sessions WHERE expires < ?", time.time())
-    store.run("INSERT INTO sessions(token, user_id, expires) VALUES (?,?,?)", sha(token), user_id, time.time() + SESSION_SECONDS)
+    now = time.time()
+    store.run("DELETE FROM sessions WHERE expires < ?", now)
+    store.run("INSERT INTO sessions(token, user_id, expires) VALUES (?,?,?)", sha(token), user_id, now + seconds)
+    store.run("UPDATE users SET last_login=? WHERE id=?", now, user_id)
     return token
 
 
 def session_user(store: Store, token: str | None) -> dict | None:
+    """Who is signed in. Read on every request, so role changes apply at once."""
     if not token:
         return None
-    return store.one("SELECT u.id, u.username FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token=? AND s.expires>?", sha(token), time.time())
+    return store.one("SELECT u.id, u.username, u.role, u.source, u.must_change FROM sessions s JOIN users u ON u.id = s.user_id "
+                     "WHERE s.token=? AND s.expires>? AND u.disabled=0", sha(token), time.time())
 
 
 def new_api_key() -> tuple[str, str, str]:

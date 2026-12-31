@@ -7,11 +7,19 @@ const LEFT = ["PostgreSQL", "MySQL", "DynamoDB", "Oracle", "MongoDB"];
 const RIGHT = ["Redshift", "SQL Server", "GET /customers", "Snowflake", "POST /orders"];
 const WEAVE = [2, 0, 4, 1, 3];
 
+/** A message left by a failed single sign-on. Shown once. */
+function takeProblem(): string {
+  const found = document.cookie.match(/(?:^|; )dbfabric_problem="?([^;"]*)/);
+  if (!found) return "";
+  document.cookie = "dbfabric_problem=; max-age=0; path=/";
+  try { return decodeURIComponent(found[1]); } catch { return ""; }
+}
+
 export function SignIn({ session, onDone }: { session: Session; onDone: () => void }) {
   const [code, setCode] = useState("");
   const [username, setUser] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState(takeProblem);
   const [busy, setBusy] = useState(false);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -44,6 +52,7 @@ export function SignIn({ session, onDone }: { session: Session; onDone: () => vo
         </Field>
         {error && <Notice>{error}</Notice>}
         <Button type="submit" kind="main" busy={busy}>{session.setup ? "Create account" : "Sign in"}</Button>
+        {session.sso && !session.setup && <a className="btn" href="/internal/sso/start">Sign in with Microsoft</a>}
       </form>
     </main>
   );

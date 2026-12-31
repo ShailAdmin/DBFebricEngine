@@ -1,8 +1,9 @@
 import { type FormEvent, useState } from "react";
 import { ago, type ApiKey, del, type EndpointRow, get, post } from "../api";
-import { Button, Confirm, Copy, Dialog, Empty, Field, Input, Loading, Notice, Page, Segmented, useData, useToast } from "../ui";
+import { Button, Confirm, Copy, Dialog, Empty, Field, Input, Loading, Notice, Page, Segmented, useCan, useData, useToast } from "../ui";
 
 export function Keys() {
+  const can = useCan();
   const keys = useData(() => get<ApiKey[]>("/keys"), []);
   const ends = useData(() => get<EndpointRow[]>("/endpoints"), []);
   const [adding, setAdding] = useState(false);
@@ -11,14 +12,14 @@ export function Keys() {
   const toast = useToast();
   const name = (id: number) => { const e = ends.data?.find((x) => x.id === id); return e ? `${e.method} ${e.path}` : "a deleted endpoint"; };
   return (
-    <Page title="API keys" sub="Applications send a key in the X-API-Key header to call your endpoints." actions={<Button kind="main" icon="plus" onClick={() => setAdding(true)}>Create a key</Button>}>
+    <Page title="API keys" sub="Applications send a key in the X-API-Key header to call your endpoints." actions={can && <Button kind="main" icon="plus" onClick={() => setAdding(true)}>Create a key</Button>}>
       {keys.error && <Notice>{keys.error}</Notice>}
       {!keys.data && !keys.error && <Loading />}
-      {keys.data?.length === 0 && <Empty title="No keys yet" action={<Button kind="main" onClick={() => setAdding(true)}>Create a key</Button>}>Give each application its own key, so you can switch one off without affecting the others.</Empty>}
+      {keys.data?.length === 0 && <Empty title="No keys yet" action={can && <Button kind="main" onClick={() => setAdding(true)}>Create a key</Button>}>Give each application its own key, so you can switch one off without affecting the others.</Empty>}
       {!!keys.data?.length && <div className="scroll"><table className="list">
         <thead><tr><th>Name</th><th>Starts with</th><th>Can call</th><th>Created</th><th>Last used</th><th><span className="sr">Actions</span></th></tr></thead>
         <tbody>{keys.data.map((k) => <tr key={k.id}><td className="strong">{k.name}</td><td className="code">{k.prefix}…</td><td className="wrap">{k.endpoints ? k.endpoints.map(name).join(", ") : "All endpoints"}</td>
-          <td>{ago(k.created)}</td><td>{ago(k.last_used)}</td><td className="rowactions"><Button kind="quiet" onClick={() => setDrop(k)}>Revoke</Button></td></tr>)}</tbody>
+          <td>{ago(k.created)}</td><td>{ago(k.last_used)}</td><td className="rowactions">{can && <Button kind="quiet" onClick={() => setDrop(k)}>Revoke</Button>}</td></tr>)}</tbody>
       </table></div>}
       {adding && <AddKey endpoints={ends.data ?? []} onClose={() => setAdding(false)} onDone={(k) => { setAdding(false); setFresh(k); keys.reload(); }} />}
       {fresh && <Dialog title="Copy the key now" onClose={() => setFresh(null)} foot={<Button kind="main" onClick={() => setFresh(null)}>I have copied it</Button>}>

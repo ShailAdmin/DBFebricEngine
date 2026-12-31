@@ -1,10 +1,11 @@
 import { type FormEvent, useEffect, useState } from "react";
 import { ago, type Column, type Connection, del, type Engine, get, post, put, type SchemaInfo, type Table } from "../api";
-import { Button, Confirm, Dialog, Empty, Field, go, Input, Link, Loading, Notice, Page, Select, useData, useToast } from "../ui";
+import { Button, Confirm, Dialog, Empty, Field, go, Input, Link, Loading, Notice, Page, Select, useCan, useData, useToast } from "../ui";
 
 export function Databases() {
   const { data, error, reload } = useData(() => get<Connection[]>("/connections"), []);
-  const [edit, setEdit] = useState<Connection | "new" | null>(location.search === "?add" ? "new" : null);
+  const can = useCan();
+  const [edit, setEdit] = useState<Connection | "new" | null>(can && location.search === "?add" ? "new" : null);
   const [drop, setDrop] = useState<Connection | null>(null);
   const [checking, setChecking] = useState<number | null>(null);
   const toast = useToast();
@@ -20,10 +21,10 @@ export function Databases() {
     setChecking(null);
   };
   return (
-    <Page title="Databases" sub="Everything the app can read from or write to." actions={<Button kind="main" icon="plus" onClick={() => setEdit("new")}>Connect a database</Button>}>
+    <Page title="Databases" sub="Everything the app can read from or write to." actions={can && <Button kind="main" icon="plus" onClick={() => setEdit("new")}>Connect a database</Button>}>
       {error && <Notice>{error}</Notice>}
       {!data && !error && <Loading />}
-      {data?.length === 0 && <Empty title="No databases yet" action={<Button kind="main" onClick={() => setEdit("new")}>Connect a database</Button>}>
+      {data?.length === 0 && <Empty title="No databases yet" action={can && <Button kind="main" onClick={() => setEdit("new")}>Connect a database</Button>}>
         PostgreSQL, MySQL, SQL Server, Oracle, DynamoDB, MongoDB, Redshift and more, on your own servers or in the cloud.</Empty>}
       {!!data?.length && (
         <div className="scroll"><table className="list">
@@ -36,10 +37,10 @@ export function Databases() {
                 <td className="wrap">{c.place}</td>
                 <td className="wrap">{c.ok ? <span className="status good">Reachable</span> : <><span className="status bad">Not reachable</span><p className="small">{c.message}</p></>}
                   <span className="small"> checked {ago(c.checked)}</span></td>
-                <td className="rowactions">
+                <td className="rowactions">{can && <>
                   <Button kind="quiet" busy={checking === c.id} onClick={() => recheck(c)}>Check</Button>
                   <Button kind="quiet" onClick={() => setEdit(c)}>Edit</Button>
-                  <Button kind="quiet" onClick={() => setDrop(c)}>Remove</Button>
+                  <Button kind="quiet" onClick={() => setDrop(c)}>Remove</Button></>}
                 </td>
               </tr>
             ))}
@@ -138,6 +139,7 @@ function ConnectionDialog({ saved, onClose, onSaved }: { saved: Connection | nul
 }
 
 export function DatabasePage({ id }: { id: number }) {
+  const can = useCan();
   const conns = useData(() => get<Connection[]>("/connections"), [id]);
   const info = useData(() => get<SchemaInfo>(`/connections/${id}/schemas`), [id]);
   const [schema, setSchema] = useState<string | null>(null);
@@ -150,7 +152,7 @@ export function DatabasePage({ id }: { id: number }) {
   if (conns.data && !me) return <Empty title="This connection no longer exists" action={<Link to="/databases" className="btn">See all databases</Link>}>It was removed.</Empty>;
   const shown = (tables.data ?? []).filter((t) => t.name.toLowerCase().includes(find.toLowerCase()));
   return (
-    <Page title={me?.name ?? "…"} sub={me && `${me.engine_label} at ${me.place}`} actions={<>
+    <Page title={me?.name ?? "…"} sub={me && `${me.engine_label} at ${me.place}`} actions={can && <>
       <Link to={`/endpoints/new?db=${id}`} className="btn">Create an endpoint</Link><Link to={`/migrations/new?from=${id}`} className="btn main">Copy data from here</Link></>}>
       {info.error && <Notice>{info.error}</Notice>}
       {info.loading && <Loading what="Opening the database" />}
@@ -173,7 +175,8 @@ export function DatabasePage({ id }: { id: number }) {
 function TableView({ id, schema, table }: { id: number; schema: string | null; table: string }) {
   const q = `?schema=${encodeURIComponent(schema ?? "")}&table=${encodeURIComponent(table)}`;
   const cols = useData(() => get<Column[]>(`/connections/${id}/columns${q}`), []);
-  const rows = useData(() => get<{ columns: string[]; rows: (string | null)[][] }>(`/connections/${id}/rows${q}`), []);
+  const can = useCan();
+  const rows = useData(() => (can ? get<{ columns: string[]; rows: (string | null)[][] }>(`/connections/${id}/rows${q}`) : Promise.resolve(null)), []);
   return (
     <section className="tableview">
       <h2>{table}</h2>
@@ -184,9 +187,9 @@ function TableView({ id, schema, table }: { id: number; schema: string | null; t
         <tbody>{cols.data.map((c) => <tr key={c.name}><td className="strong">{c.name}</td><td>{c.native.toLowerCase()}</td><td>{c.label}</td>
           <td>{[c.pk && "Key", !c.nullable && !c.pk && "Always has a value", c.auto && "Numbered by the database"].filter(Boolean).join(", ")}</td></tr>)}</tbody>
       </table></div>}
-      <h3>First rows</h3>
+      {can && <h3>First rows</h3>}
       {rows.error && <Notice>{rows.error}</Notice>}
-      {!rows.data && !rows.error && <Loading />}
+      {can && !rows.data && !rows.error && <Loading />}
       {rows.data && (rows.data.rows.length ? <div className="scroll"><table className="list tight sample">
         <thead><tr>{rows.data.columns.map((c) => <th key={c}>{c}</th>)}</tr></thead>
         <tbody>{rows.data.rows.map((r, i) => <tr key={i}>{r.map((v, j) => <td key={j}>{v === null ? <i>empty</i> : v}</td>)}</tr>)}</tbody>
