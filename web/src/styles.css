@@ -274,3 +274,11 @@ main#main.opendocs { margin: auto; } .keybox { display: flex; flex-wrap: wrap; a
 .codes { display: grid; gap: 6px; margin-top: 10px; } .codes div { display: flex; gap: 14px; } .codes dt { color: var(--bad); }
 @media (max-width: 1180px) { .docs .tables ul { max-height: 260px; } }
 @media (max-width: 640px) { .keybox .btn { margin-top: 0; } }
+
+/* profile */
+.profile { grid-template-columns: minmax(0, 1fr) minmax(280px, 340px); } .under { margin-top: 6px; } .cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.facts { display: grid; gap: 10px; } .facts dt { color: var(--soft); font-size: .87rem; } .facts dd { color: var(--ink); overflow-wrap: anywhere; } .facts dd span { display: block; color: var(--soft); font-size: .87rem; }
+dialog .panel.narrow { border: 0; padding: 0; max-width: none; }
+@media (max-width: 1180px) { .profile { grid-template-columns: minmax(0, 1fr); } }
+.list td.wrap { min-width: 130px; } .users .select { width: 126px; } .list.users :is(td, th) { padding-inline: 10px; } .list.users :is(td, th):first-child { padding-left: 16px; } .users .btn.quiet { padding-inline: 7px; }
+@media (max-width: 1180px) { .profile > :last-child { order: -1; } }

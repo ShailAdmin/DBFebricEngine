@@ -124,7 +124,7 @@ def session_user(store: Store, token: str | None) -> dict | None:
     """Who is signed in. Read on every request, so role changes apply at once."""
     if not token:
         return None
-    return store.one("SELECT u.id, u.username, u.role, u.source, u.must_change FROM sessions s JOIN users u ON u.id = s.user_id "
+    return store.one("SELECT u.id, u.username, u.role, u.source, u.must_change, u.full_name FROM sessions s JOIN users u ON u.id = s.user_id "
                      "WHERE s.token=? AND s.expires>? AND u.disabled=0", sha(token), time.time())
 
 

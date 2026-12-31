@@ -3,7 +3,7 @@ import "@fontsource-variable/spline-sans-mono";
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { get, post } from "./api";
-import { Account, PasswordForm } from "./pages/Account";
+import { PasswordForm, ProfilePage } from "./pages/Account";
 import { Audit } from "./pages/Audit";
 import { Databases, DatabasePage } from "./pages/Databases";
 import { Docs } from "./pages/Docs";
@@ -18,14 +18,14 @@ import { Users } from "./pages/Users";
 import "./styles.css";
 import { Empty, go, Icon, Link, Loading, Notice, type Role, RoleCtx, Toasts, usePath } from "./ui";
 
-export type Session = { user: string | null; role: Role | null; source: "local" | "entra" | null; must_change: boolean; sso: boolean; setup: boolean; version: string };
+export type Session = { user: string | null; name: string | null; role: Role | null; source: "local" | "entra" | null; must_change: boolean; sso: boolean; setup: boolean; version: string };
 
 const NAV: [string, string, string][] = [
   ["/", "Overview", "home"], ["/databases", "Databases", "database"], ["/migrations", "Migrations", "move"],
   ["/endpoints", "API endpoints", "api"], ["/keys", "API keys", "key"], ["/docs", "API documentation", "book"],
 ];
 
-function screen(path: string, session: Session) {
+function screen(path: string, session: Session, reload: () => void) {
   const [, area, id, sub] = path.split("/");
   if (!area) return <Overview />;
   if (area === "databases") return id ? <DatabasePage key={id} id={+id} /> : <Databases />;
@@ -35,12 +35,13 @@ function screen(path: string, session: Session) {
     return id ? <MigrationPage key={id} id={+id} /> : <Migrations />;
   }
   if (area === "endpoints") return id ? <EndpointEditor key={id} id={id === "new" ? null : +id} /> : <Endpoints />;
+  if (area === "users" && id && session.role === "admin") return <ProfilePage key={id} id={+id} onChanged={reload} />;
   if (area === "users" && session.role === "admin") return <Users me={session.user!} />;
   if (area === "notifications" && session.role === "admin") return <Notifications />;
   if (area === "audit" && session.role === "admin") return <Audit />;
   if (area === "docs") return <Docs signedIn />;
   if (area === "keys") return <Keys />;
-  if (area === "account") return <Account session={session} />;
+  if (area === "account") return <ProfilePage id={null} onChanged={reload} />;
   return <Empty title="This page does not exist" action={<Link to="/" className="btn">Go to the overview</Link>}>The address may be old, or the item was deleted.</Empty>;
 }
 
@@ -80,11 +81,11 @@ function App() {
           })}
         </ul>
         <div className="me">
-          <Link to="/account" className={path === "/account" ? "on" : ""}><Icon name="user" />{session.user}</Link>
+          <Link to="/account" className={path === "/account" ? "on" : ""}><Icon name="user" /><span className="cut" title="Your profile">{session.name || session.user}</span></Link>
           <button className="plain" onClick={async () => { await post("/logout"); go("/"); load(); }}>Sign out</button>
         </div>
       </nav>
-      <main id="main">{screen(path, session)}</main>
+      <main id="main">{screen(path, session, load)}</main>
     </div>
     </RoleCtx.Provider>
   );

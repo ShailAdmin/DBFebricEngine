@@ -64,7 +64,7 @@ def test_every_route_checks_the_role(client):
             def status(c):
                 return c.request(method, url, json=body).status_code
             assert status(anonymous) == 401, (method, path)
-            if path == "/internal/password":
+            if path == "/internal/password" or (path == "/internal/profile" and method == "PUT"):
                 continue
             admin_only = path.startswith(("/internal/users", "/internal/sso", "/internal/email", "/internal/audit"))
             changes = method != "GET" or path.endswith("/rows")

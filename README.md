@@ -56,6 +56,8 @@ An admin adds people under **Users and sign-in**. Each new user gets a temporary
 | Connect databases, run migrations, create endpoints and API keys | No | Yes | Yes |
 | Manage users, roles, single sign-on and email notifications, and see the audit log | No | No | Yes |
 
+Everyone has a profile page with their name, email, phone number, job title, department and employee ID, and with the migrations, API endpoints, databases and API keys they created or ran. People open and edit their own from the bottom of the menu. Admins can open and edit anyone's from the list of users. With single sign-on, the name and email come from Microsoft. Work from before version 1.5 is matched to people through the audit log, so some older items may show nobody.
+
 Role changes and turned-off accounts take effect at once. API keys belong to the app, not to a person, so they keep working when a user leaves. The app always keeps at least one admin who signs in with a password.
 
 ### Single sign-on with Microsoft Entra ID (Azure AD)

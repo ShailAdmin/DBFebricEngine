@@ -19,7 +19,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
-from . import __version__, docs, notify, schedule, security, serve, sso, verify
+from . import __version__, docs, notify, profile, schedule, security, serve, sso, verify
 from . import types as T
 from .connectors import BY_ID, ENGINES, ConnectorError, explain, open_connector, secret_names
 from .migrate import Runner, build_plans
@@ -51,7 +51,16 @@ class PasswordIn(BaseModel):
 Role = Literal["reader", "maintainer", "admin"]
 
 
-class UserIn(BaseModel):
+class ProfileIn(BaseModel):
+    full_name: str | None = None
+    email: str | None = None
+    phone: str | None = None
+    job_title: str | None = None
+    department: str | None = None
+    employee_id: str | None = None
+
+
+class UserIn(ProfileIn):
     username: str = Field(min_length=1, max_length=120)
     role: Role
 
@@ -211,7 +220,7 @@ def create_app(store: Store | None = None) -> FastAPI:
     @app.get("/internal/session")
     def session(request: Request):
         found = security.session_user(store, request.cookies.get(COOKIE))
-        return {"user": found["username"] if found else None, "role": found["role"] if found else None, "source": found["source"] if found else None,
+        return {"user": found["username"] if found else None, "name": found["full_name"] if found else None, "role": found["role"] if found else None, "source": found["source"] if found else None,
                 "must_change": bool(found and found["must_change"]), "sso": sso.settings(store)["enabled"], "setup": store.one("SELECT id FROM users LIMIT 1") is None, "version": __version__}
 
     @app.post("/internal/setup")
@@ -264,6 +273,41 @@ def create_app(store: Store | None = None) -> FastAPI:
         store.run("DELETE FROM sessions WHERE user_id=? AND token<>?", me["id"], security.sha(request.cookies[COOKIE]))
         store.record(me["username"], "Own password changed", client=me["client"])
         return {"ok": True}
+
+    # ---- profile --------------------------------------------------------
+    def details(body: ProfileIn) -> dict:
+        given = {k: v for k, v in body.model_dump(include=set(profile.FIELDS)).items() if v is not None}
+        try:
+            return profile.clean(given)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+
+    def save_profile(uid: int, body: ProfileIn, me: dict) -> dict:
+        row = existing("users", uid, "account")
+        try:
+            changed = profile.save(store, row, details(body))
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+        if changed:  # which details, not what they say
+            store.record(me["username"], "Profile changed", row["username"], ", ".join(changed), me["client"])
+        return profile.show(store, uid)
+
+    @app.get("/internal/profile")
+    def own_profile(me: dict = Depends(user)):
+        return profile.show(store, me["id"])
+
+    @app.put("/internal/profile")
+    def edit_own_profile(body: ProfileIn, me: dict = Depends(anyone)):
+        return save_profile(me["id"], body, me)
+
+    @app.get("/internal/users/{uid}/profile")
+    def user_profile(uid: int, _: dict = Depends(admin)):
+        existing("users", uid, "account")
+        return profile.show(store, uid)
+
+    @app.put("/internal/users/{uid}/profile")
+    def edit_user_profile(uid: int, body: ProfileIn, me: dict = Depends(admin)):
+        return save_profile(uid, body, me)
 
     # ---- single sign-on -------------------------------------------------
     def back_with(problem: str) -> Response:
@@ -372,7 +416,7 @@ def create_app(store: Store | None = None) -> FastAPI:
     # ---- users ----------------------------------------------------------
     @app.get("/internal/users")
     def users(_: dict = Depends(admin)):
-        return store.all("SELECT id, username, role, source, disabled, must_change, created, last_login FROM users ORDER BY username COLLATE NOCASE")
+        return store.all("SELECT id, username, full_name, email, phone, role, source, disabled, must_change, created, last_login FROM users ORDER BY username COLLATE NOCASE")
 
     def keep_an_admin(uid: int) -> None:
         """Someone must always be able to get in with a password, even when single sign-on breaks."""
@@ -384,11 +428,12 @@ def create_app(store: Store | None = None) -> FastAPI:
 
     @app.post("/internal/users")
     def add_user(body: UserIn, me: dict = Depends(admin)):
-        password = security.temporary_password()
+        password, about = security.temporary_password(), details(body)
         try:
             uid = security.create_user(store, body.username.strip(), password, body.role, must_change=True)
         except sqlite3.IntegrityError:
             raise HTTPException(409, f"There is already an account called “{body.username.strip()}”.") from None
+        profile.save(store, existing("users", uid, "account"), about)
         note("users", me, f"User added as {body.role}", body.username.strip(), "/users")
         return {"id": uid, "password": password}
 
@@ -417,7 +462,7 @@ def create_app(store: Store | None = None) -> FastAPI:
         if row["source"] != "local":
             raise HTTPException(400, "This person signs in with Entra ID and has no password here.")
         if uid == me["id"]:
-            raise HTTPException(400, "Change your own password on the Account page.")
+            raise HTTPException(400, "Change your own password on your profile page.")
         password = security.temporary_password()
         store.run("UPDATE users SET password=?, must_change=1 WHERE id=?", security.hash_password(password), uid)
         store.run("DELETE FROM sessions WHERE user_id=?", uid)
@@ -527,7 +572,7 @@ def create_app(store: Store | None = None) -> FastAPI:
                 store.run("UPDATE connections SET name=?, engine=?, config=?, secrets=?, updated=?, checked=?, ok=?, message=? WHERE id=?", *values, cid)
                 pool.drop(cid)
             else:
-                cid = store.run("INSERT INTO connections(name, engine, config, secrets, updated, checked, ok, message, created) VALUES (?,?,?,?,?,?,?,?,?)", *values, now)
+                cid = store.run("INSERT INTO connections(name, engine, config, secrets, updated, checked, ok, message, created, created_by) VALUES (?,?,?,?,?,?,?,?,?,?)", *values, now, me["id"])
         except sqlite3.IntegrityError:
             raise HTTPException(409, f"Another connection is already called “{body.name}”.") from None
         note("connections", me, "Database connection changed" if saved else "Database connection added", body.name.strip(), f"/databases/{cid}", what_changed)
@@ -635,7 +680,7 @@ def create_app(store: Store | None = None) -> FastAPI:
                 existing("migrations", mid, "migration")
                 store.run("UPDATE migrations SET name=?, source_id=?, target_id=?, spec=?, updated=? WHERE id=?", *values, mid)
             else:
-                mid = store.run("INSERT INTO migrations(name, source_id, target_id, spec, updated, created) VALUES (?,?,?,?,?,?)", *values, now)
+                mid = store.run("INSERT INTO migrations(name, source_id, target_id, spec, updated, created, created_by) VALUES (?,?,?,?,?,?,?)", *values, now, me["id"])
         except sqlite3.IntegrityError:
             raise HTTPException(409, f"Another migration is already called “{body.name}”.") from None
         note("migrations", me, "Migration changed" if old else "Migration created", body.name.strip(), f"/migrations/{mid}")
@@ -673,7 +718,7 @@ def create_app(store: Store | None = None) -> FastAPI:
     @app.post("/internal/migrations/{mid}/run")
     def run_migration(mid: int, me: dict = Depends(user)):
         existing("migrations", mid, "migration")
-        rid = runner.start(mid, me["username"])
+        rid = runner.start(mid, me["username"], actor_id=me["id"])
         store.record(me["username"], "Migration started", migration(mid)["name"], client=me["client"])
         return {"id": rid}
 
@@ -755,7 +800,7 @@ def create_app(store: Store | None = None) -> FastAPI:
             existing("endpoints", eid, "endpoint")
             store.run("UPDATE endpoints SET name=?, method=?, path=?, connection_id=?, enabled=?, spec=?, updated=? WHERE id=?", *values, eid)
         else:
-            eid = store.run("INSERT INTO endpoints(name, method, path, connection_id, enabled, spec, updated, created) VALUES (?,?,?,?,?,?,?,?)", *values, now)
+            eid = store.run("INSERT INTO endpoints(name, method, path, connection_id, enabled, spec, updated, created, created_by) VALUES (?,?,?,?,?,?,?,?,?)", *values, now, me["id"])
         routes["router"] = None
         note("endpoints", me, "API endpoint changed" if old else "API endpoint created", f"{body.name.strip()} ({body.method} /api{body.path})", f"/endpoints/{eid}")
         return endpoint(eid)
@@ -811,8 +856,8 @@ def create_app(store: Store | None = None) -> FastAPI:
         if body.endpoints is not None and not body.endpoints:
             raise HTTPException(400, "Pick at least one endpoint for this key.")
         key, prefix, digest = security.new_api_key()
-        kid = store.run("INSERT INTO api_keys(name, prefix, hash, endpoints, created, expires, per_minute) VALUES (?,?,?,?,?,?,?)", body.name.strip(), prefix, digest,
-                        json.dumps(body.endpoints) if body.endpoints is not None else None, time.time(), body.expires, body.per_minute)
+        kid = store.run("INSERT INTO api_keys(name, prefix, hash, endpoints, created, expires, per_minute, created_by) VALUES (?,?,?,?,?,?,?,?)", body.name.strip(), prefix, digest,
+                        json.dumps(body.endpoints) if body.endpoints is not None else None, time.time(), body.expires, body.per_minute, me["id"])
         note("keys", me, "API key created", body.name.strip(), "/keys")
         return {"id": kid, "key": key}
 

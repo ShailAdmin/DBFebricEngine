@@ -167,4 +167,7 @@ class Entra:
                 uid = self.store.run("INSERT INTO users(username, password, created, role, source, external_id) VALUES (?,'',?,?,'entra',?)", name, time.time(), role, person)
         except sqlite3.IntegrityError:
             raise SsoError(f"Another account in this app is already called {name}. Ask an admin to rename or delete it.") from None
+        for column, value in (("full_name", claims.get("name")), ("email", claims.get("email") or (name if "@" in name else None))):
+            if value:
+                self.store.run(f"UPDATE users SET {column}=? WHERE id=?", " ".join(str(value).split())[:120], uid)
         return security.open_session(self.store, uid, SESSION_SECONDS)

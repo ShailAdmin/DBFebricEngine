@@ -296,7 +296,7 @@ class Runner:
             except Exception:
                 log.exception("reporting the end of run %s failed", rid)
 
-    def start(self, migration_id: int, actor: str | None = None, origin: str = "manual", attempt: int = 1, only: list[str] | None = None) -> int:
+    def start(self, migration_id: int, actor: str | None = None, origin: str = "manual", attempt: int = 1, only: list[str] | None = None, actor_id: int | None = None) -> int:
         with self.lock:
             if self.store.one("SELECT id FROM runs WHERE migration_id=? AND status IN ('queued','running')", migration_id):
                 raise ConnectorError("This migration is already running.")
@@ -309,8 +309,8 @@ class Runner:
             self.store.run("UPDATE migrations SET retry_at=NULL WHERE id=?", migration_id)
             tables = [{"source": t["source"], "target": t.get("target") or t["source"], "mode": t.get("mode") or "append", "status": "waiting", "read": 0, "written": 0, "total": None}
                       for t in spec["tables"]]
-            rid = self.store.run("INSERT INTO runs(migration_id, status, created, tables, actor, origin, attempt) VALUES (?,?,?,?,?,?,?)", migration_id, "queued", time.time(),
-                                 json.dumps(tables), actor, origin, attempt)
+            rid = self.store.run("INSERT INTO runs(migration_id, status, created, tables, actor, origin, attempt, actor_id) VALUES (?,?,?,?,?,?,?,?)", migration_id, "queued", time.time(),
+                                 json.dumps(tables), actor, origin, attempt, actor_id)
         self.jobs.submit(self._run, rid, row, spec, tables)
         return rid
 

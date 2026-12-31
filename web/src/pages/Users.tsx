@@ -1,6 +1,7 @@
 import { type FormEvent, useState } from "react";
 import { ago, del, get, post, put } from "../api";
-import { Button, Confirm, Copy, Dialog, Field, Input, Loading, Notice, Page, type Role, Segmented, Select, useData, useToast } from "../ui";
+import { type Details, DetailFields, NO_DETAILS } from "./Account";
+import { Button, Confirm, Copy, Dialog, Field, Input, Link, Loading, Notice, Page, type Role, Segmented, Select, useData, useToast } from "../ui";
 
 export const ROLES: { id: Role; label: string; what: string }[] = [
   { id: "reader", label: "Reader", what: "Sees databases, tables, migrations, endpoints and their history. Cannot see rows of data, run or change anything." },
@@ -9,7 +10,7 @@ export const ROLES: { id: Role; label: string; what: string }[] = [
 ];
 const OPTIONS = ROLES.map((r): [string, string] => [r.id, r.label]);
 
-type User = { id: number; username: string; role: Role; source: "local" | "entra"; disabled: number; must_change: number; created: number; last_login: number | null };
+type User = { id: number; username: string; full_name: string; email: string; phone: string; role: Role; source: "local" | "entra"; disabled: number; must_change: number; created: number; last_login: number | null };
 type Sso = { enabled: boolean; tenant: string; client_id: string; public_url: string; reader: string; maintainer: string; admin: string; fallback: string; has_secret: boolean; client_secret?: string };
 
 export function Users({ me }: { me: string }) {
@@ -41,9 +42,10 @@ function People({ me, adding, setAdding }: { me: string; adding: boolean; setAdd
     {error && <Notice>{error}</Notice>}
     {!data && !error && <Loading />}
     {data && <div className="scroll"><table className="list users">
-      <thead><tr><th>Name</th><th>Role</th><th>Signs in with</th><th>Last signed in</th><th>Status</th><th><span className="sr">Actions</span></th></tr></thead>
+      <thead><tr><th>Name</th><th>Contact</th><th>Role</th><th>Signs in with</th><th>Last signed in</th><th>Status</th><th><span className="sr">Actions</span></th></tr></thead>
       <tbody>{data.map((u) => { const self = u.source === "local" && u.username === me; return (
-        <tr key={u.id}><td className="strong">{u.username}{self && <span className="tag">You</span>}</td>
+        <tr key={u.id}><td><Link to={self ? "/account" : `/users/${u.id}`} className="strong">{u.full_name || u.username}</Link>{self && <span className="tag">You</span>}{u.full_name && <div className="small">{u.username}</div>}</td>
+          <td>{u.email && u.email !== u.username ? <a href={`mailto:${u.email}`}>{u.email}</a> : u.email ? "Same as user name" : ""}{u.phone && <div className="small">{u.phone}</div>}{!u.email && !u.phone && <span className="none">Not given</span>}</td>
           <td>{u.source === "local" ? <Select aria-label={`Role of ${u.username}`} value={u.role} options={OPTIONS} disabled={self} onChange={(e) => edit(u, { role: e.target.value }, `${u.username} is now ${e.target.value === "admin" ? "an" : "a"} ${e.target.value}`)} /> : <>{ROLES.find((r) => r.id === u.role)?.label} <span className="small">set in Entra ID</span></>}</td>
           <td>{u.source === "local" ? "Password" : "Microsoft"}</td><td>{ago(u.last_login)}</td>
           <td>{u.disabled ? <span className="status off">Turned off</span> : u.must_change ? <span className="status warn">Temporary password</span> : <span className="status good">Active</span>}</td>
@@ -67,11 +69,12 @@ function People({ me, adding, setAdding }: { me: string; adding: boolean; setAdd
 function AddUser({ onClose, onDone }: { onClose: () => void; onDone: (name: string, password: string) => void }) {
   const [username, setUsername] = useState("");
   const [role, setRole] = useState<Role>("reader");
+  const [about, setAbout] = useState<Details>(NO_DETAILS);
   const [error, setError] = useState("");
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     try {
-      const r = await post<{ password: string }>("/users", { username, role });
+      const r = await post<{ password: string }>("/users", { username, role, ...about });
       onDone(username.trim(), r.password);
     } catch (x) {
       setError((x as Error).message);
@@ -81,6 +84,8 @@ function AddUser({ onClose, onDone }: { onClose: () => void; onDone: (name: stri
     <Dialog title="Add a user" onClose={onClose} foot={<><Button onClick={onClose}>Cancel</Button><Button kind="main" type="submit" form="user">Add user</Button></>}>
       <form id="user" className="stack" onSubmit={submit}>
         <Field label="User name" help="A temporary password is created for you to pass on.">{(id) => <Input id={id} autoFocus required maxLength={120} value={username} onChange={(e) => setUsername(e.target.value)} />}</Field>
+        <div className="grid"><DetailFields value={about} onChange={setAbout} /></div>
+        <p className="help">These details are optional. Each person can also fill them in on their own profile.</p>
         <fieldset className="choices"><legend>Role</legend>{ROLES.map((r) => <label key={r.id}><input type="radio" name="role" checked={role === r.id} onChange={() => setRole(r.id)} /><span><strong>{r.label}</strong>{r.what}</span></label>)}</fieldset>
         {error && <Notice>{error}</Notice>}
       </form>
