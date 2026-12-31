@@ -36,5 +36,32 @@
       "limits": "All of Business, with every limit set to what you need, and terms agreed in writing."
     }
   ],
-  "limit_names": ["Databases", "Migrations", "API endpoints", "Rows copied a month", "Data sent out a month", "API calls a month", "Users", "Copies running at once", "Live syncs", "Single sign-on"]
+  "limit_names": ["Databases", "Migrations", "API endpoints", "Rows copied a month", "Data sent out a month", "API calls a month", "Users", "Copies running at once", "Live syncs", "Single sign-on"],
+
+  "scanner": {
+    "app_url": "https://security.example.com",
+    "plans": [
+      {
+        "id": "free", "name": "Free", "for": "One cloud account, to see what it finds",
+        "inr": [0, 0], "usd": [0, 0],
+        "limits": ["1", "3", "1", "2", "Every week"]
+      },
+      {
+        "id": "starter", "name": "Starter", "trial_days": 14, "for": "A small team with a few accounts",
+        "inr": [7999, 79990], "usd": [95, 950],
+        "limits": ["3", "10", "3", "5", "Every day"]
+      },
+      {
+        "id": "business", "name": "Business", "trial_days": 14, "for": "A whole cloud organisation of up to 15 accounts",
+        "inr": [24999, 249990], "usd": [299, 2990],
+        "limits": ["15", "50", "15", "25", "Every day"]
+      },
+      {
+        "id": "enterprise", "name": "Enterprise", "for": "More accounts or special terms",
+        "inr": null, "usd": null,
+        "limits": "All of Business, with every limit set to what you need, and terms agreed in writing."
+      }
+    ],
+    "limit_names": ["Cloud accounts", "Servers", "Web applications", "Users", "Automatic cloud and web scans"]
+  }
 }

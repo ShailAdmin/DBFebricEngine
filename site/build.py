@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Builds the website from src/ and settings.json. Needs only Python 3.9 or later.
 
-Usage: python3 site/build.py [--app-port NUMBER] [--signup] [OUTPUT FOLDER]      (default: site/dist)
+Usage: python3 site/build.py [OPTIONS] [OUTPUT FOLDER]      (default: site/dist)
 
 --app-port  test version only: "Sign in" opens the app on this port of the server the page came from
---signup    the app takes sign-ups, so "Create an account" opens its sign-up page. Without it, signup.html says it is not open yet
+--app-signup    the app takes sign-ups, so "Create an account" opens its sign-up page. Without it, signup.html says it is not open yet
+--scan-port, --scan-signup    the same for Compliance and Security, which is a separate app
 """
 import argparse
 import html
@@ -13,16 +14,20 @@ import re
 import shutil
 import sys
 from pathlib import Path
+from urllib.parse import quote
 
 HERE = Path(__file__).resolve().parent
 SRC = HERE / "src"
 PAGES = {
     "index.html": ("DB Fabric: move data between databases and serve it as an API",
                    "Choose tables and columns, copy them between database engines once, on a schedule or live, and serve the same data through APIs you define."),
-    "privacy.html": ("Privacy policy", "What personal data the DB Fabric website and service handle, and why."),
-    "terms.html": ("Terms of service", "The terms for using DB Fabric."),
-    "refunds.html": ("Cancellation and refunds", "How to cancel a DB Fabric plan and when money is returned."),
+    "cloud-security.html": ("Compliance and Security: find and fix weak spots in clouds, servers and web applications",
+                            "Check cloud accounts, Linux servers and web applications for security problems, and get the steps to fix each one."),
+    "privacy.html": ("Privacy policy", "What personal data this website and our services handle, and why."),
+    "terms.html": ("Terms of service", "The terms for using our services."),
+    "refunds.html": ("Cancellation and refunds", "How to cancel a plan and when money is returned."),
     "signup.html": ("Create an account", "Sign-up for DB Fabric is not open yet."),
+    "cloud-security-signup.html": ("Create an account", "Sign-up for Compliance and Security is not open yet."),
     "404.html": ("Page not found", "This page does not exist."),
 }
 ENGINES = [
@@ -35,6 +40,9 @@ ENGINES = [
     ("Google Cloud", [], ["Cloud SQL for PostgreSQL", "Cloud SQL for MySQL", "Cloud SQL for SQL Server", "AlloyDB", "Memorystore"], ["BigQuery"]),
     ("Other cloud services", [], ["MongoDB Atlas", "Oracle Autonomous Database", "ClickHouse Cloud", "Elastic Cloud", "Supabase", "Neon"], ["Snowflake", "PlanetScale"]),
 ]
+SCANNER = {"cloud-security.html", "cloud-security-signup.html"}  # pages about the second product
+NAV = [("index.html#copy", "Copy data"), ("index.html#apis", "APIs"), ("index.html#databases", "Databases"), ("index.html#pricing", "Pricing"), ("index.html#company", "Company")]
+SCAN_NAV = [("cloud-security.html#checks", "What it checks"), ("cloud-security.html#permission", "Permission"), ("cloud-security.html#pricing", "Pricing"), ("index.html#company", "Company")]
 esc = html.escape
 
 
@@ -68,12 +76,12 @@ def engines():
     return "".join(out)
 
 
-def plans(s, signup):
+def plans(s, email, product, signup):
     out = []
     for p in s["plans"]:
         if p["inr"] is None:
             price = '<p class="price"><b>Ask us</b><span>We agree the limits and the price with you</span></p>'
-            link = f'<a class="btn" href="mailto:{esc(s["email"])}?subject=DB%20Fabric%20{esc(p["name"])}">Email us</a>'
+            link = f'<a class="btn" href="mailto:{esc(email)}?subject={quote(product + " " + p["name"])}">Email us</a>'
         else:
             data = " ".join(f'data-{c}-{t}="{money(c, p[c][i])}"' for c in ("inr", "usd") for i, t in enumerate(("month", "year")))
             note = "a month" if p["inr"][0] else "No card needed"
@@ -92,18 +100,28 @@ def plans(s, signup):
 def main():
     args = argparse.ArgumentParser()
     args.add_argument("--app-port", type=int)
-    args.add_argument("--signup", action="store_true")
+    args.add_argument("--app-signup", "--signup", dest="signup", action="store_true")
+    args.add_argument("--scan-port", type=int)
+    args.add_argument("--scan-signup", action="store_true")
     args.add_argument("out", nargs="?", type=Path, default=HERE / "dist")
     args = args.parse_args()
     s = json.loads((HERE / "settings.json").read_text("utf-8"))
     check(s)
     out = args.out
-    port = args.app_port if s["test"] else None
+    scan = s["scanner"]
 
     def signup(plan=""):
         if not args.signup:
             return "signup.html"
         return esc(s["app_url"]) + "/signup" + (f"?plan={esc(plan)}" if plan else "")
+
+    def scan_signup(plan=""):
+        if not args.scan_signup:
+            return "cloud-security-signup.html"
+        return esc(scan["app_url"]) + "/signup" + (f"?plan={esc(plan)}" if plan else "")
+
+    def on_port(name, url, port):
+        return f' data-{name}="{esc(url)}" data-{name}-port="{port}"' if port and s["test"] else ""
 
     if out.exists():
         if any(out.iterdir()) and not (out / "404.html").exists():
@@ -114,8 +132,9 @@ def main():
         **{k: esc(v) for k, v in s.items() if isinstance(v, str)},
         "phone_link": re.sub(r"[^+\d]", "", s["phone"]),
         "address_line": esc(", ".join(s["address"])), "address_block": "<br>".join(map(esc, s["address"])),
-        "engines": engines(), "plans": plans(s, signup), "signup": signup(), "signup_free": signup("free"),
-        "app_port": f' data-app="{esc(s["app_url"])}" data-app-port="{port}"' if port else "",
+        "engines": engines(), "plans": plans(s, s["email"], "DB Fabric", signup), "signup_free": signup("free"),
+        "scan_url": esc(scan["app_url"]), "scan_plans": plans(scan, s["email"], "Compliance and Security", scan_signup), "scan_signup_free": scan_signup("free"),
+        "app_port": on_port("app", s["app_url"], args.app_port) + on_port("scan", scan["app_url"], args.scan_port),
         "test_note": '<p class="test"><b>Test version.</b> The contact details, company number, prices and policies are not final.</p>' if s["test"] else "",
         "robots": '<meta name="robots" content="noindex">' if s["test"] else "",
     }
@@ -130,12 +149,16 @@ def main():
 
     for name, (title, description) in PAGES.items():
         body = fill((SRC / name).read_text("utf-8"), {})
-        full = title if name == "index.html" else f"{title} | {s['company']}"
-        page = fill(layout, {"title": esc(full), "description": esc(description), "body": body,
+        full = title if ":" in title else f"{title} | {s['company']}"
+        mine = name in SCANNER
+        nav = "\n    ".join(f'<a href="{link.removeprefix(name)}">{label}</a>' for link, label in (SCAN_NAV if mine else NAV))
+        page = fill(layout, {"nav": nav, "signin": values["scan_url" if mine else "app_url"], "signup": scan_signup() if mine else signup(),
+                             "on_fabric": ' aria-current="true"' if name in ("index.html", "signup.html") else "", "on_scanner": ' aria-current="true"' if mine else "",
+                             "title": esc(full), "description": esc(description), "body": body,
                              "path": "" if name == "index.html" else name, "home": "" if name == "index.html" else "index.html"})
         (out / name).write_text(page, "utf-8")
     (out / "robots.txt").write_text("User-agent: *\nDisallow: /\n" if s["test"] else f"User-agent: *\nAllow: /\nSitemap: https://{s['domain']}/sitemap.xml\n")
-    urls = "".join(f"<url><loc>https://{esc(s['domain'])}/{'' if n == 'index.html' else n}</loc></url>" for n in PAGES if n not in ("404.html", "signup.html"))
+    urls = "".join(f"<url><loc>https://{esc(s['domain'])}/{'' if n == 'index.html' else n}</loc></url>" for n in PAGES if n not in ("404.html", "signup.html", "cloud-security-signup.html"))
     (out / "sitemap.xml").write_text(f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>\n')
     print(f"Website written to {out}" + (" (test version)" if s["test"] else ""))
 

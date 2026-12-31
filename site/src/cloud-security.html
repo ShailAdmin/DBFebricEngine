@@ -1,0 +1,146 @@
+<section class="hero">
+  <div class="wrap pitch">
+    <h1>Find weak spots in your cloud, servers and web applications</h1>
+    <div>
+      <p>Compliance and Security checks them against cloud security best practices. For each problem you see how serious it is, why it matters and the steps to fix it.</p>
+      <p class="actions"><a class="btn main" href="{{scan_signup_free}}">Start free</a><a class="btn" href="#pricing">See plans and prices</a></p>
+    </div>
+  </div>
+  <div class="loom report">
+    <div class="half from">
+      <div class="pane">
+        <h2>What should be true, and is not</h2>
+        <ul class="finds">
+          <li><button type="button" data-find="f-aws" aria-pressed="false"><span class="sev critical">Critical</span><b>No bucket is public</b><small>Amazon Web Services, acme-invoices</small></button></li>
+          <li><button type="button" data-find="f-azure" aria-pressed="false"><span class="sev high">High</span><b>Storage accounts do not allow public containers</b><small>Microsoft Azure, acmebackups</small></button></li>
+          <li><button type="button" data-find="f-google" aria-pressed="false"><span class="sev high">High</span><b>Remote access to servers is closed to the internet</b><small>Google Cloud, allow-ssh</small></button></li>
+          <li><button type="button" data-find="f-server" aria-pressed="false"><span class="sev high">High</span><b>Nobody signs in over SSH as root with a password</b><small>Linux server, erp-server</small></button></li>
+          <li><button type="button" data-find="f-web" aria-pressed="false"><span class="sev critical">Critical</span><b>No private files can be downloaded</b><small>Web application, shop.example.com</small></button></li>
+        </ul>
+      </div>
+    </div>
+    <div class="half to">
+      <div class="pane" aria-live="polite">
+        <article class="fix" id="f-aws">
+          <h2>No bucket is public</h2>
+          <p>Its policy allows everybody to read files.</p>
+          <h3>Why it matters</h3>
+          <p>Anybody on the internet can reach what is in a public bucket. This is how most cloud data leaks happen.</p>
+          <h3>How to fix it</h3>
+          <ol><li>Look at what is in the bucket, and who needs it.</li><li>Remove the policy statement or access list entry for everyone, and turn on Block public access.</li><li>If the files are meant for the public, serve them through CloudFront with origin access control.</li></ol>
+          <h3>Command</h3><pre><code>aws s3api get-bucket-policy --bucket acme-invoices</code></pre>
+        </article>
+        <article class="fix" id="f-azure">
+          <h2>Storage accounts do not allow public containers</h2>
+          <p>Public containers are allowed.</p>
+          <h3>Why it matters</h3>
+          <p>With this allowed, one click makes a container readable by everybody on the internet.</p>
+          <h3>How to fix it</h3>
+          <ol><li>Make sure no website reads files straight from a public container.</li><li>Open the storage account, then Configuration, and turn off Allow Blob anonymous access.</li></ol>
+          <h3>Command</h3><pre><code>az storage account update --name acmebackups --allow-blob-public-access false</code></pre>
+        </article>
+        <article class="fix" id="f-google">
+          <h2>Remote access to servers is closed to the internet</h2>
+          <p>The firewall rule lets everybody reach port 22.</p>
+          <h3>Why it matters</h3>
+          <p>SSH (22) and Remote Desktop (3389) that are open to everybody get attacked all day.</p>
+          <h3>How to fix it</h3>
+          <ol><li>Use Identity-Aware Proxy to reach servers. It needs only the range 35.235.240.0/20.</li><li>Change the rule&#x27;s source to that range or to your own addresses, or delete the rule.</li></ol>
+          <h3>Command</h3><pre><code>gcloud compute firewall-rules update allow-ssh --source-ranges 35.235.240.0/20</code></pre>
+        </article>
+        <article class="fix" id="f-server">
+          <h2>Nobody signs in over SSH as root with a password</h2>
+          <p>PermitRootLogin is yes.</p>
+          <h3>Why it matters</h3>
+          <p>Every attacker knows the name root, so only the password is left to guess. It also hides who did what.</p>
+          <h3>How to fix it</h3>
+          <ol><li>Make sure you have another account with sudo, and test it in a second window.</li><li>Set PermitRootLogin no in a file in /etc/ssh/sshd_config.d, then reload SSH.</li></ol>
+          <h3>Command</h3><pre><code>echo &#x27;PermitRootLogin no&#x27; | sudo tee /etc/ssh/sshd_config.d/10-root.conf</code></pre>
+        </article>
+        <article class="fix" id="f-web">
+          <h2>No private files can be downloaded</h2>
+          <p>The file /.env can be downloaded.</p>
+          <h3>Why it matters</h3>
+          <p>Robots try these addresses on every site all day. A file with passwords is found within hours.</p>
+          <h3>How to fix it</h3>
+          <ol><li>Delete the file from the web folder, or block it in the web server.</li><li>Change every password and key that was in it, because others may have it already.</li><li>Publish only the built site, not the whole project folder.</li></ol>
+          
+        </article>
+      </div>
+    </div>
+  </div>
+  <p class="wrap hint">Try it: choose a problem to see how to fix it. These are examples with made-up names.</p>
+</section>
+
+<section class="wrap band" id="checks">
+  <div class="lead">
+    <h2>What it checks</h2>
+    <p>Connect as many of these as your plan allows. All findings come together in one list, with a score from 0 to 100.</p>
+  </div>
+  <table class="kinds">
+    <thead><tr><th scope="col">Platform</th><th scope="col">Checks</th><th scope="col">What it looks at</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Amazon Web Services <small>Preview</small></th><td>125</td><td>One account or a whole organisation: identities, storage, logging and alarms, networks, databases and servers</td></tr>
+      <tr><th scope="row">Microsoft Azure <small>Preview</small></th><td>28</td><td>One subscription or all in your directory: identities, storage, key vaults, networks and databases</td></tr>
+      <tr><th scope="row">Google Cloud <small>Preview</small></th><td>22</td><td>One project or all in your organisation: identities, buckets, BigQuery, networks and servers</td></tr>
+      <tr><th scope="row">Linux servers</th><td>20</td><td>On your premises or in any cloud: missing security updates, sign-in, open ports, firewall and system settings</td></tr>
+      <tr><th scope="row">Web applications</th><td>21</td><td>From outside, without signing in: encryption, headers and cookies, leaked files, cross-site scripting, SQL injection and old JavaScript libraries</td></tr>
+    </tbody>
+  </table>
+  <p class="key"><b>Preview</b> means that we have tested these scans against simulated accounts, not yet against a real one. Compare the first results with what you see in your cloud's own console. The script for servers was tested on Ubuntu. Windows servers are not supported.</p>
+</section>
+
+<section class="wrap band access">
+  <div class="lead">
+    <h2>From a finding to a fix</h2>
+    <p>The most serious problems come first, so you know where to start.</p>
+  </div>
+  <figure><img loading="lazy" src="img/security-findings.webp" width="1500" height="821" alt="A list of findings with their severity, what should be true, the area and platform, and how many are open, accepted and fine."><figcaption>The list of findings, with made-up data.</figcaption></figure>
+  <div class="facts">
+    <div><h3>Steps you can follow</h3><p>Every check comes with its reason and the steps to fix it, and some with a command to copy. You make the changes yourself.</p></div>
+    <div><h3>Scans on a schedule</h3><p>Clouds and web applications are scanned every week on Free and every day on the other plans. Servers report every night.</p></div>
+    <div><h3>Risks you accept</h3><p>If something is meant to be that way, accept it with a reason and an end date. It then stops counting as open.</p></div>
+    <div><h3>Reports to share</h3><p>Download the findings as a spreadsheet, or print a report for management or an auditor.</p></div>
+  </div>
+</section>
+
+<section class="apis" id="permission">
+  <div class="wrap">
+    <div class="lead">
+      <h2>It only looks where you let it</h2>
+      <p>Scans do not change your systems. You decide what is connected, and you can take the access away at any time.</p>
+    </div>
+    <div class="facts">
+      <div><h3>Clouds: read-only access</h3><p>On AWS you create a role that can only read, and that only works with a secret ID made for your organisation. Azure and Google Cloud use read-only roles too.</p></div>
+      <div><h3>Servers: a script you run</h3><p>You run it on the server yourself, so nothing has to be opened in your firewall. It never sends passwords, keys, files or logs.</p></div>
+      <div><h3>Web applications: proof first</h3><p>We request nothing until a DNS record or a file on the site proves that it is yours. The scan then sends harmless test values.</p></div>
+      <div><h3>Your team: roles</h3><p>Readers see findings, maintainers connect and scan, and admins manage users. The audit log records who did what.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="pricing" id="pricing">
+  <div class="wrap">
+    <div class="lead">
+      <h2>Plans and prices</h2>
+      <p>Every plan has all checks, the steps to fix each problem, reports, roles and the audit log. The plans differ in size and in how often scans run.</p>
+    </div>
+    <div class="switches">
+      <div class="mode" role="group" aria-label="Billing"><button type="button" data-term="month" aria-pressed="true">Monthly</button><button type="button" data-term="year" aria-pressed="false">Yearly, 2 months free</button></div>
+      <div class="mode" role="group" aria-label="Currency"><button type="button" data-cur="inr" aria-pressed="true">₹ INR</button><button type="button" data-cur="usd" aria-pressed="false">$ USD</button></div>
+    </div>
+    <div class="plans">{{scan_plans}}</div>
+    <p class="key">{{tax_note}} A cloud account is one AWS account, Azure subscription or Google Cloud project. In an organisation, each one counts. This product has its own account and plan, separate from DB Fabric.</p>
+  </div>
+</section>
+
+<section class="wrap band faq" id="questions">
+  <h2>Questions people ask first</h2>
+  <div>
+    <details><summary>Does a good score mean that we are certified?</summary><p>No. The score shows how many of our checks are fine. It can help you prepare for an audit, but it is not a certificate, an audit or a penetration test.</p></details>
+    <details><summary>Does it fix problems for us?</summary><p>No. It tells you what to do, and your team decides when to do it. The access you give it cannot change anything.</p></details>
+    <details><summary>Can it check servers in our own office or data centre?</summary><p>Yes, if they run Linux and can reach our service over HTTPS. You run a script on each one.</p></details>
+    <details><summary>Does it read our source code?</summary><p>No. It looks at web applications from outside and at the settings of servers and clouds.</p></details>
+    <details><summary>How do we pay?</summary><p>Create an account and choose a plan, and we will write to you about payment. You do not need a card to start, and nothing is charged online. A year costs the same as 10 months.</p></details>
+  </div>
+</section>

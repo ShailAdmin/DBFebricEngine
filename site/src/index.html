@@ -139,13 +139,22 @@ X-API-Key: YOUR_KEY</code></pre>
   </div>
 </section>
 
+<section class="wrap band other" id="security">
+  <div class="lead">
+    <h2>Our second product checks your security</h2>
+    <p>Compliance and Security looks for weak spots in your AWS, Azure and Google Cloud accounts, Linux servers and web applications, and gives you the steps to fix each one. It is a separate application, with its own account and plans.</p>
+  </div>
+  <figure><a href="cloud-security.html"><img loading="lazy" src="img/security-overview.webp" width="1500" height="765" alt="The overview of Compliance and Security: a score of 37 out of 100, the number of open findings by severity, and a list of what to fix first."></a><figcaption>Made-up data. Scans of the three clouds are a preview for now.</figcaption></figure>
+  <p class="actions"><a class="btn main" href="cloud-security.html">See Compliance and Security</a></p>
+</section>
+
 <section class="company" id="company">
   <div class="wrap">
     <div>
       <h2>{{company}}</h2>
-      <p>We make DB Fabric, for organisations whose data sits in more than one kind of database. Tell us which databases you have and what should happen between them, and we will tell you whether DB Fabric fits, including when it does not.</p>
+      <p>We make DB Fabric, for organisations whose data sits in more than one kind of database, and Compliance and Security, for finding and fixing security problems. Tell us what you need, and we will tell you whether they fit, including when they do not.</p>
     <dl>
-      <div><dt>Email</dt><dd><a href="mailto:{{email}}?subject=DB%20Fabric">{{email}}</a></dd></div>
+      <div><dt>Email</dt><dd><a href="mailto:{{email}}">{{email}}</a></dd></div>
       <div><dt>Phone</dt><dd><a href="tel:{{phone_link}}">{{phone}}</a></dd></div>
       <div><dt>Office</dt><dd>{{address_line}}</dd></div>
     </dl>
@@ -156,7 +165,7 @@ X-API-Key: YOUR_KEY</code></pre>
       <label for="c-email">Work email</label><input id="c-email" name="email" type="email" autocomplete="email" required maxlength="200">
       <label for="c-company">Organisation</label><input id="c-company" name="company" autocomplete="organization" maxlength="200">
       <label for="c-phone">Phone, if you want a call</label><input id="c-phone" name="phone" type="tel" autocomplete="tel" maxlength="40">
-      <label for="c-message">Which databases do you have, and what should happen between them?</label><textarea id="c-message" name="message" rows="4" required maxlength="4000"></textarea>
+      <label for="c-message">Which databases do you want to connect, or what do you want to check?</label><textarea id="c-message" name="message" rows="4" required maxlength="4000"></textarea>
       <div class="trap" aria-hidden="true"><label for="c-website">Leave this empty</label><input id="c-website" name="website" tabindex="-1" autocomplete="off"></div>
       <button class="btn main">Send message</button>
       <p role="status" id="sent"></p>
