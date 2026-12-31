@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  type Column, type Connection, get, type MapColumn, type MapTable, type MigrationFull, type MigrationSpec, NO_VALUE, OPS, type PlanRow, post, put, type RowFilter,
+  type Column, type Connection, get, type MapColumn, type MapTable, type MigrationFull, type MigrationSpec, NO_VALUE, OPS, type PlanRow, type Preview, post, put, type RowFilter,
   type SchemaInfo, type Table,
 } from "../api";
 import { Button, Dialog, Field, go, Icon, Input, Loading, Notice, Page, Select, setLeaveGuard, Threads, useCan, useData, useToast } from "../ui";
+import { Changes, typeAfter } from "./Changes";
 
+const RELATIONAL = new Set(["postgresql", "cockroachdb", "mysql", "mariadb", "mssql", "oracle", "sqlite"]);
 const KINDS: [string, string][] = [
   ["integer", "Whole number"], ["decimal", "Exact decimal"], ["float", "Floating point"], ["boolean", "Yes or no"], ["string", "Short text"], ["text", "Long text"],
   ["date", "Date"], ["time", "Time"], ["datetime", "Date and time"], ["datetimetz", "Date and time with zone"], ["binary", "Binary"], ["json", "JSON"], ["uuid", "UUID"],
@@ -42,6 +44,7 @@ function Editor({ conns, saved }: { conns: Connection[]; saved: MigrationFull | 
   const [busy, setBusy] = useState<"" | "check" | "save">("");
   const [error, setError] = useState("");
   const [plan, setPlan] = useState<PlanRow[] | null>(null);
+  const [preview, setPreview] = useState<(Preview & { table: string }) | null>(null);
   const toast = useToast();
 
   const src = useData(() => (from ? get<SchemaInfo>(`/connections/${from}/schemas`) : Promise.resolve(null)), [from]);
@@ -88,6 +91,16 @@ function Editor({ conns, saved }: { conns: Connection[]; saved: MigrationFull | 
     }
     setBusy("");
   };
+  const look = async (table: string) => {
+    setError("");
+    try {
+      setPreview({ table, ...(await post<Preview>("/migrations/preview", { ...body(), table })) });
+    } catch (e) {
+      setError((e as Error).message);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  };
+  const relational = [from, to].every((i) => RELATIONAL.has(conns.find((c) => c.id === i)?.driver ?? ""));
   const options = (none: string): [string, string][] => [["0", none], ...conns.map((c): [string, string] => [String(c.id), `${c.name} (${c.engine_label})`])];
   const all = (srcTables.data ?? []).filter((t) => t.name.toLowerCase().includes(find.toLowerCase()));
   const current = spec.tables.find((t) => t.source === open);
@@ -110,6 +123,7 @@ function Editor({ conns, saved }: { conns: Connection[]; saved: MigrationFull | 
         </div>
         <Field label="Name">{(f) => <Input id={f} value={name} maxLength={80} placeholder={from && to ? `${label(from)} to ${label(to)}` : "Name this migration"} onChange={(e) => { setName(e.target.value); setDirty(true); }} />}</Field>
         <Field label="After each run">{(f) => <Select id={f} value={spec.check ?? "none"} options={[["none", "Do not check"], ["count", "Compare row counts"], ["values", "Compare every value"]]} onChange={(e) => change({ ...spec, check: e.target.value as MigrationSpec["check"] })} />}</Field>
+        {(relational || spec.structure) && <Field label="Indexes and foreign keys">{(f) => <Select id={f} value={spec.structure ? "copy" : "no"} options={[["no", "Do not copy"], ["copy", "Copy the missing ones"]]} onChange={(e) => change({ ...spec, structure: e.target.value === "copy" })} />}</Field>}
       </fieldset>
       {conns.length === 0 && <Notice tone="info">Connect at least one database first.</Notice>}
       {src.error && <Notice>Source: {src.error}</Notice>}
@@ -128,10 +142,15 @@ function Editor({ conns, saved }: { conns: Connection[]; saved: MigrationFull | 
               <button className={open === t.name ? "on" : ""} onClick={() => (picked.has(t.name) ? setOpen(t.name) : can && toggle([t.name], true))}>{t.name}{t.kind === "view" && <span className="tag">View</span>}</button></li>)}</ul>
           </aside>
           {current && dstTables.data
-            ? <fieldset disabled={!can}><Mapping key={current.source} table={current} from={from} to={to} srcSchema={srcSchema} dstSchema={dstSchema} targets={dstTables.data} onChange={(p) => can && update(current.source, p)} /></fieldset>
+            ? <fieldset disabled={!can}><Mapping key={current.source} table={current} from={from} to={to} srcSchema={srcSchema} dstSchema={dstSchema} targets={dstTables.data} onPreview={can ? () => look(current.source) : null} onChange={(p) => can && update(current.source, p)} /></fieldset>
             : <section className="tableview"><p className="none">Tick the tables you want to copy. Select one to choose its columns.</p></section>}
         </div>
       )}
+      {preview && <Dialog title={`First rows of ${preview.table}`} wide onClose={() => setPreview(null)} foot={<Button onClick={() => setPreview(null)}>Close</Button>}>
+        {!preview.after.length && <p className="none">No row in this table matches the conditions.</p>}
+        {preview.after.length > 0 && <div className="scroll"><table className="list tight sample"><thead><tr>{preview.target.map((n, i) => <th key={n}>{n}{preview.changed[i] && <span className="tag">Changed</span>}</th>)}</tr></thead>
+          <tbody>{preview.after.map((r, y) => <tr key={y}>{r.map((v, x) => <td key={x}>{v === null ? <i>empty</i> : v}{preview.changed[x] && <div className="was">was {preview.before[y][x] ?? "empty"}</div>}</td>)}</tr>)}</tbody></table></div>}
+        <p className="help">Nothing was written. These are the rows as the target would get them.</p></Dialog>}
       {plan && <Dialog title={problems ? `${problems} ${problems === 1 ? "table needs" : "tables need"} a change` : "The plan works"} wide onClose={() => setPlan(null)} foot={<><Button onClick={() => setPlan(null)}>Close</Button>{!problems && <Button kind="main" onClick={() => { setPlan(null); act("save"); }}>Save migration</Button>}</>}>
         <ul className="plan">{plan.map((p) => <li key={p.source}>
           <div><strong>{p.source}</strong> into <strong>{p.target}</strong><span className="small"> {p.creates ? "a new table" : "an existing table"}, {p.columns} {p.columns === 1 ? "column" : "columns"}</span>
@@ -142,8 +161,8 @@ function Editor({ conns, saved }: { conns: Connection[]; saved: MigrationFull | 
   );
 }
 
-function Mapping({ table, from, to, srcSchema, dstSchema, targets, onChange }: {
-  table: MapTable; from: number; to: number; srcSchema: string; dstSchema: string; targets: Table[]; onChange: (p: Partial<MapTable>) => void;
+function Mapping({ table, from, to, srcSchema, dstSchema, targets, onChange, onPreview }: {
+  table: MapTable; from: number; to: number; srcSchema: string; dstSchema: string; targets: Table[]; onChange: (p: Partial<MapTable>) => void; onPreview: (() => void) | null;
 }) {
   const [name, setName] = useState(table.target);
   const existing = targets.find((t) => same(t.name, table.target.trim()));
@@ -155,6 +174,9 @@ function Mapping({ table, from, to, srcSchema, dstSchema, targets, onChange }: {
   const settled = !dst.loading || !existing;
   const dstCols = existing ? dst.data : null;
   const cols = useMemo(() => table.columns ?? (src.data && settled ? autoMap(src.data, dstCols) : []), [table.columns, src.data, dstCols, settled]);
+
+  const latest = useRef(cols);
+  latest.current = cols;
 
   const rename = () => {
     const next = name.trim() || table.source;
@@ -170,10 +192,12 @@ function Mapping({ table, from, to, srcSchema, dstSchema, targets, onChange }: {
   const order = new Map(src.data.map((c, i) => [c.name, i]));
   const join = (source: string, target: string) => {
     const rest = cols.filter((c) => c.source !== source && c.target !== target);
-    set([...rest, { source, target }].sort((a, b) => order.get(a.source)! - order.get(b.source)!));
+    set([...rest, { source, target, change: cols.find((c) => c.source === source)?.change }].sort((a, b) => order.get(a.source)! - order.get(b.source)!));
   };
   const drop = (source: string) => set(cols.filter((c) => c.source !== source));
   const edit = (source: string, patch: Partial<MapColumn>) => set(cols.map((c) => (c.source === source ? { ...c, ...patch } : c)));
+  // Two edits can follow each other within one event, so they build on the latest list.
+  const onEdit = (source: string, patch: Partial<MapColumn>) => { latest.current = latest.current.map((c) => (c.source === source ? { ...c, ...patch } : c)); set(latest.current); };
   const start = (e: React.PointerEvent, source: string) => {
     if (!existing) return;
     e.preventDefault();
@@ -245,12 +269,13 @@ function Mapping({ table, from, to, srcSchema, dstSchema, targets, onChange }: {
             <ul>{src.data.map((c) => {
               const m = mapOf(c.name);
               if (!m) return <li key={c.name} className="gap" aria-hidden="true" />;
-              const t = m.type ?? c.type;
+              const usual = typeAfter(c.type, m.change);
+              const t = m.type ?? usual;
               return (
                 <li key={c.name} data-end={`t:${m.target}`}>
                   <span className="knob still" />
                   <Input aria-label={`Name for ${c.name} in the target`} value={m.target} onChange={(e) => edit(c.name, { target: e.target.value })} onBlur={(e) => !e.target.value.trim() && edit(c.name, { target: c.name })} />
-                  <Select aria-label={`Type of ${m.target}`} value={t.kind} options={KINDS} onChange={(e) => edit(c.name, { type: e.target.value === c.type.kind ? undefined : { kind: e.target.value, ...(e.target.value === "string" ? { length: 255 } : e.target.value === "decimal" ? { precision: 18, scale: 2 } : {}) } })} />
+                  <Select aria-label={`Type of ${m.target}`} value={t.kind} options={KINDS} onChange={(e) => edit(c.name, { type: e.target.value === usual.kind ? undefined : { kind: e.target.value, ...(e.target.value === "string" ? { length: 255 } : e.target.value === "decimal" ? { precision: 18, scale: 2 } : {}) } })} />
                   {t.kind === "string" && <Input className="size" type="number" min={1} aria-label={`Longest text in ${m.target}`} title="Longest text, in characters" value={t.length ?? 255} onChange={(e) => edit(c.name, { type: { kind: "string", length: Math.max(1, +e.target.value) } })} />}
                   {t.kind === "decimal" && <><Input className="size" type="number" min={1} max={38} aria-label={`Digits in ${m.target}`} title="Digits in total" value={t.precision ?? ""} placeholder="any" onChange={(e) => edit(c.name, { type: { kind: "decimal", precision: +e.target.value || null, scale: t.scale ?? 0 } })} />
                     <Input className="size" type="number" min={0} max={30} aria-label={`Decimal places in ${m.target}`} title="Digits after the point" value={t.scale ?? ""} placeholder="any" onChange={(e) => edit(c.name, { type: { kind: "decimal", precision: t.precision ?? 18, scale: +e.target.value } })} /></>}
@@ -263,6 +288,8 @@ function Mapping({ table, from, to, srcSchema, dstSchema, targets, onChange }: {
       </div>
       {existing && <p className="small">Drag from a dot on the left to a column on the right, or use the lists on the right.</p>}
 
+      <div className="between tight"><h3>Changes to values</h3>{onPreview && <Button disabled={!cols.length} onClick={onPreview}>Preview rows</Button>}</div>
+      <Changes columns={src.data} mapped={cols} onEdit={onEdit} />
       <h3>Which rows to copy</h3>
       <div className="settings">
         <Field label="Each run copies" help={table.changed ? `The first run copies everything. Later runs copy rows whose ${table.changed} is higher than last time. Rows deleted in the source stay in the target.` : undefined}>

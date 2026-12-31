@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import sqlite3
@@ -66,6 +67,10 @@ UPGRADES = [
       value TEXT, updated REAL NOT NULL, PRIMARY KEY (migration_id, source));
     CREATE TABLE audit (id INTEGER PRIMARY KEY, at REAL NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL, detail TEXT NOT NULL, client TEXT NOT NULL);
     """,
+    """
+    ALTER TABLE api_keys ADD COLUMN expires REAL;
+    ALTER TABLE api_keys ADD COLUMN per_minute INTEGER;
+    """,
 ]
 
 
@@ -84,6 +89,7 @@ class Store:
             if not key_file.exists():
                 key_file.write_bytes(Fernet.generate_key())
             self.fernet = Fernet(key_file.read_bytes())
+            self.mask_key = hashlib.sha256(b"scramble values" + key_file.read_bytes()).digest()
             self.db = sqlite3.connect(folder / "dbfabric.sqlite3", check_same_thread=False, isolation_level=None)
         finally:
             os.umask(old)

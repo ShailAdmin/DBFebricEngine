@@ -19,7 +19,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
-from . import __version__, notify, schedule, security, serve, sso, verify
+from . import __version__, docs, notify, schedule, security, serve, sso, verify
 from . import types as T
 from .connectors import BY_ID, ENGINES, ConnectorError, explain, open_connector, secret_names
 from .migrate import Runner, build_plans
@@ -79,6 +79,10 @@ class MigrationIn(BaseModel):
     spec: dict[str, Any]
 
 
+class PreviewIn(MigrationIn):
+    table: str
+
+
 class EndpointIn(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     method: str = "GET"
@@ -101,6 +105,8 @@ class SqlIn(BaseModel):
 class KeyIn(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     endpoints: list[int] | None = None
+    expires: float | None = Field(None, gt=0, lt=1e11)
+    per_minute: int | None = Field(None, ge=1, le=1_000_000)
 
 
 def create_app(store: Store | None = None) -> FastAPI:
@@ -118,7 +124,7 @@ def create_app(store: Store | None = None) -> FastAPI:
 
     timer = schedule.Scheduler(store, None)
     runner = timer.runner = Runner(store, pool, run_ended)
-    throttle = security.Throttle()
+    throttle, meter, types = security.Throttle(), security.Meter(), docs.Types(pool)
     entra = sso.Entra(store)
     code = security.setup_code(store)
     if code:
@@ -660,6 +666,10 @@ def create_app(store: Store | None = None) -> FastAPI:
         return [{"source": p.source, "target": p.ref.name, "creates": p.creates, "mode": p.mode, "columns": len(p.ref.columns),
                  "problems": p.problems, "warnings": p.warnings} for p in plans]
 
+    @app.post("/internal/migrations/preview")
+    def preview_migration(body: PreviewIn, _: dict = Depends(user)):
+        return reach(body.source_id, lambda source: reach(body.target_id, lambda target: runner.preview(source, target, body.spec, body.table)))
+
     @app.post("/internal/migrations/{mid}/run")
     def run_migration(mid: int, me: dict = Depends(user)):
         existing("migrations", mid, "migration")
@@ -791,7 +801,7 @@ def create_app(store: Store | None = None) -> FastAPI:
     # ---- API keys -------------------------------------------------------
     @app.get("/internal/keys")
     def keys(_: dict = Depends(user)):
-        out = store.all("SELECT id, name, prefix, endpoints, created, last_used FROM api_keys ORDER BY id DESC")
+        out = store.all("SELECT id, name, prefix, endpoints, created, last_used, expires, per_minute FROM api_keys ORDER BY id DESC")
         for k in out:
             k["endpoints"] = json.loads(k["endpoints"]) if k["endpoints"] else None
         return out
@@ -801,10 +811,20 @@ def create_app(store: Store | None = None) -> FastAPI:
         if body.endpoints is not None and not body.endpoints:
             raise HTTPException(400, "Pick at least one endpoint for this key.")
         key, prefix, digest = security.new_api_key()
-        kid = store.run("INSERT INTO api_keys(name, prefix, hash, endpoints, created) VALUES (?,?,?,?,?)", body.name.strip(), prefix, digest,
-                        json.dumps(body.endpoints) if body.endpoints is not None else None, time.time())
+        kid = store.run("INSERT INTO api_keys(name, prefix, hash, endpoints, created, expires, per_minute) VALUES (?,?,?,?,?,?,?)", body.name.strip(), prefix, digest,
+                        json.dumps(body.endpoints) if body.endpoints is not None else None, time.time(), body.expires, body.per_minute)
         note("keys", me, "API key created", body.name.strip(), "/keys")
         return {"id": kid, "key": key}
+
+    @app.put("/internal/keys/{kid}")
+    def edit_key(kid: int, body: KeyIn, me: dict = Depends(user)):
+        existing("api_keys", kid, "key")
+        if body.endpoints is not None and not body.endpoints:
+            raise HTTPException(400, "Pick at least one endpoint for this key.")
+        store.run("UPDATE api_keys SET name=?, endpoints=?, expires=?, per_minute=? WHERE id=?", body.name.strip(), json.dumps(body.endpoints) if body.endpoints is not None else None,
+                  body.expires, body.per_minute, kid)
+        note("keys", me, "API key changed", body.name.strip(), "/keys")
+        return {"ok": True}
 
     @app.delete("/internal/keys/{kid}")
     def drop_key(kid: int, me: dict = Depends(user)):
@@ -824,18 +844,30 @@ def create_app(store: Store | None = None) -> FastAPI:
             given = auth[7:].strip()
         return store.one("SELECT * FROM api_keys WHERE hash=?", security.sha(given)) if given else None
 
+    def expired(key: dict) -> bool:
+        return bool(key["expires"]) and key["expires"] <= time.time()
+
     def answer(request: Request, e: dict, given: dict) -> Response:
         begun = time.perf_counter()
         client = request.client.host if request.client else ""
         key = key_for(request)
-        count, error = None, None
+        count, error, headers, log_it = None, None, {}, True
         try:
             if not e["spec"].get("public"):
                 if key is None:
                     raise serve.RequestError("Send a valid API key in the X-API-Key header.", 401)
+                if expired(key):
+                    raise serve.RequestError("This API key has expired.", 401)
                 allowed = json.loads(key["endpoints"]) if key["endpoints"] else None
                 if allowed is not None and e["id"] not in allowed:
                     raise serve.RequestError("This API key is not allowed to call this endpoint.", 403)
+                if key["per_minute"]:
+                    left, wait = meter.take(key["id"], key["per_minute"])
+                    headers = {"X-RateLimit-Limit": str(key["per_minute"]), "X-RateLimit-Remaining": str(max(left, 0)), "X-RateLimit-Reset": str(wait)}
+                    if left < 0:
+                        headers["Retry-After"] = str(wait)
+                        log_it = left == -1  # one line a minute, so that a runaway program does not fill the log
+                        raise serve.RequestError(f"This API key can make {key['per_minute']} requests a minute. Try again in {wait} seconds.", 429)
             body, count = serve.execute(pool.get(e["connection_id"]), e["spec"], given)
             status, response = 200, reply(200, body)
         except serve.RequestError as exc:
@@ -846,7 +878,9 @@ def create_app(store: Store | None = None) -> FastAPI:
             row = store.connection(e["connection_id"])
             status, error = 502, explain(exc, row["secret_values"] if row else [])
             response = reply(status, {"error": "The database behind this endpoint could not answer."})
-        store.log_call(e["id"], status, (time.perf_counter() - begun) * 1000, count, key["name"] if key else None, client, error)
+        response.headers.update(headers)
+        if log_it:
+            store.log_call(e["id"], status, (time.perf_counter() - begun) * 1000, count, key["name"] if key else None, client, error)
         if status >= 500:
             mail.endpoint_failed(e, status, error)
         if key and (key["last_used"] or 0) < time.time() - 60:
@@ -875,6 +909,28 @@ def create_app(store: Store | None = None) -> FastAPI:
                 given.update(body)
         given.update(in_path)
         return await run_in_threadpool(answer, request, e, given)
+
+    # ---- documentation for developers ------------------------------------
+    def described(request: Request, allowed) -> dict:
+        rows = store.all("SELECT * FROM endpoints WHERE enabled=1 ORDER BY path, method")
+        for r in rows:
+            r["spec"] = json.loads(r["spec"])
+        return docs.build([r for r in rows if allowed(r)], types, str(request.base_url) + "api", __version__)
+
+    @app.get("/internal/docs")
+    def console_docs(request: Request, _: dict = Depends(user)):
+        return described(request, lambda _e: True)
+
+    @app.get("/docs/openapi.json")
+    def public_docs(request: Request):
+        """What the caller may use: public endpoints, and with an API key also the ones it opens."""
+        key = key_for(request)
+        if key is None and (request.headers.get("x-api-key") or request.headers.get("authorization")):
+            raise HTTPException(401, "This API key is not valid.")
+        if key and expired(key):
+            raise HTTPException(401, "This API key has expired.")
+        only = json.loads(key["endpoints"]) if key and key["endpoints"] else None
+        return described(request, lambda e: e["spec"].get("public") or key and (only is None or e["id"] in only))
 
     @app.get("/health")
     def health():

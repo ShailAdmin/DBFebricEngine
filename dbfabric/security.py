@@ -33,6 +33,23 @@ def sha(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+class Meter:
+    """Counts the requests of each API key in the current minute."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.minute, self.counts = 0, {}
+
+    def take(self, key: int, limit: int, now: float | None = None) -> tuple[int, int]:
+        """Count one request. Returns how many are left (below zero when over the limit) and the seconds until the next minute."""
+        now = now or time.time()
+        with self.lock:
+            if int(now // 60) != self.minute:
+                self.minute, self.counts = int(now // 60), {}
+            self.counts[key] = self.counts.get(key, 0) + 1
+            return limit - self.counts[key], 60 - int(now % 60)
+
+
 class Throttle:
     """Slows down password guessing."""
 

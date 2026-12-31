@@ -262,3 +262,15 @@ fieldset:disabled .input, fieldset:disabled select { background: var(--cloth); c
 .find { max-width: 420px; }
 .marks .none { margin: 4px 0 10px; } .marks > .btn { margin-top: 12px; }
 @media (max-width: 620px) { .plate { flex-wrap: wrap; } .plate > div { flex-basis: 70%; } }
+
+/* changing values, API documentation */
+.between.tight { margin: 12px 0 0; } .change { width: 100%; display: grid; gap: 6px; } .keep { display: flex; align-items: center; gap: 8px; flex: 1 1 150px; } .keep .input { width: 76px; }
+.pairs { display: grid; gap: 8px; justify-items: start; padding-left: 14px; border-left: 2px solid var(--line); } .pairs > div { display: flex; align-items: center; gap: 8px; width: min(520px, 100%); } .pairs span { color: var(--soft); }
+.was { color: var(--soft); font-size: .87rem; overflow: hidden; text-overflow: ellipsis; }
+main#main.opendocs { margin: auto; } .keybox { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px; } .keybox .field { flex: 0 1 420px; } .keybox .btn { margin-top: 27px; }
+.docs .tables button { display: grid; gap: 1px; font-weight: 560; } .docs .tables .path { color: var(--soft); font-weight: 400; } .docs .on .path { color: #cdd2ee; }
+.opname { font-size: 1.4rem; margin: 0; } .about { white-space: pre-line; } .docs h3 { margin-bottom: 8px; }
+.example { margin: 10px 0 0; padding: 12px 14px; background: var(--paper); border: 1px solid var(--line); border-radius: 6px; overflow: auto; max-height: 420px; line-height: 1.55; }
+.codes { display: grid; gap: 6px; margin-top: 10px; } .codes div { display: flex; gap: 14px; } .codes dt { color: var(--bad); }
+@media (max-width: 1180px) { .docs .tables ul { max-height: 260px; } }
+@media (max-width: 640px) { .keybox .btn { margin-top: 0; } }

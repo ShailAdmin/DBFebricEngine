@@ -102,7 +102,7 @@ Everything the app stores is in `/var/lib/dbfabric`. Back up the whole folder an
 
 ## How migrations behave
 
-- A table that does not exist in the target is created with matching column types and its primary key. Indexes, foreign keys, defaults, triggers and views are not copied.
+- A table that does not exist in the target is created with matching column types and its primary key. Indexes and foreign keys can be copied too (see below). Defaults, triggers and views are not.
 - Rows already in the target can be kept, replaced, or updated by key.
 - Each table is saved in one transaction, so a failed or stopped run leaves it as it was. Tables linked by foreign keys are saved together, parents first. DynamoDB, MongoDB, Cassandra and BigQuery have no such transactions, so rows written before a failure stay there.
 - A value that does not fit its new column stops that table with a message naming the row and column. Nothing is cut short silently.
@@ -130,10 +130,24 @@ Everything the app stores is in `/var/lib/dbfabric`. Back up the whole folder an
 - Differences the target's column type cannot store, such as fractions of a second, are not reported. Tables without a key are only counted.
 - If other programs write to either database at the same time, their changes are reported too.
 
+### Changing values on the way
+
+- Under **Changes to values** you can mask, scramble, combine, replace or empty the values of a column. **Preview rows** shows the first five rows before and after, and writes nothing.
+- **Scramble** turns a value into 64 letters and digits. The same value always gives the same result on this server, so scrambled columns can still be joined. The result depends on `secret.key`, so it changes if that file is lost.
+- A combined value reads the source columns as they were, before their own changes.
+
+### Indexes and foreign keys
+
+- Set **Indexes and foreign keys** to **Copy the missing ones** to create them after the rows are in. This works between PostgreSQL, CockroachDB, MySQL, MariaDB, SQL Server, Oracle and SQLite. Existing ones on the same columns are left alone.
+- A foreign key is copied when both tables are part of the migration. Tables that point at themselves or at each other in a circle are left out, and so are indexes on an expression or on only some rows. SQLite cannot add a foreign key to an existing table.
+- The run page lists what was created and what was left out, and why. An index that cannot be created does not fail the run.
+
 ## How endpoints behave
 
 - Callers send an API key in `X-API-Key` or as `Authorization: Bearer`. An endpoint can also be made public.
 - Endpoints only read. SQL queries are limited to one SELECT, but give the app a database user with read-only rights as well for any connection used only for APIs.
+- An API key can have a last day and a limit of requests per minute. A key over its limit gets status 429 and a `Retry-After` header. Counting starts again when the app restarts.
+- `/docs` describes every endpoint for developers, who can open it without an account. It shows public endpoints, and with an API key also the ones that key can call. The same description is at `/docs/openapi.json` in the OpenAPI 3.1 format.
 - Lists are paged with `?limit=` and `?offset=`. Queries stop after 30 seconds.
 - Filters on DynamoDB and Cassandra are fast when they match the partition key. Other filters read the whole table.
 

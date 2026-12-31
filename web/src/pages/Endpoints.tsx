@@ -128,6 +128,7 @@ function Editor({ conns, saved }: { conns: Connection[]; saved: EndpointFull | n
             <div className="grid">
               <Field label="Name">{(f) => <Input id={f} value={name} maxLength={80} placeholder="Customer list" onChange={(e) => { setName(e.target.value); setDirty(true); }} />}</Field>
               <Field label="Who can call it">{(f) => <Select id={f} value={spec.public ? "public" : "key"} options={[["key", "Only with an API key"], ["public", "Anyone who can reach this server"]]} onChange={(e) => change({ public: e.target.value === "public" })} />}</Field>
+              <Field label="Description" help="Shown to developers on the API documentation page." wide>{(f) => <textarea id={f} className="input" rows={2} maxLength={2000} value={spec.about ?? ""} onChange={(e) => change({ about: e.target.value || undefined })} />}</Field>
               <label className="check wide"><input type="checkbox" checked={enabled} onChange={(e) => { setEnabled(e.target.checked); setDirty(true); }} />Answer calls to this endpoint</label>
             </div>
           </section>
@@ -164,11 +165,12 @@ function Editor({ conns, saved }: { conns: Connection[]; saved: EndpointFull | n
           {params.length > 0 && <section className="panel">
             <h2>Values from the request</h2>
             <p className="help">{method === "POST" ? "Callers send these in a JSON body or in the address." : "Callers send these in the address."}</p>
-            <div className="scroll"><table className="list tight params"><thead><tr><th>Name</th><th>Type</th><th>Required</th><th>If not sent</th></tr></thead>
+            <div className="scroll"><table className="list tight params"><thead><tr><th>Name</th><th>Type</th><th>Required</th><th>If not sent</th><th>Description</th></tr></thead>
               <tbody>{params.map((p) => { const fixed = path.includes(`{${p.name}}`); return <tr key={p.name}><td className="strong">{p.name}</td>
                 <td><Select aria-label={`Type of ${p.name}`} value={p.type} options={[["text", "Text"], ["integer", "Whole number"], ["number", "Number"], ["boolean", "Yes or no"], ["date", "Date"], ["datetime", "Date and time"]]} onChange={(e) => setParam(p.name, { type: e.target.value })} /></td>
                 <td><input type="checkbox" aria-label={`${p.name} is required`} checked={!!p.required} disabled={fixed} onChange={(e) => setParam(p.name, { required: e.target.checked })} /></td>
-                <td>{p.required ? <span className="small">{fixed ? "Part of the address" : "The call is refused"}</span> : <Input aria-label={`Default for ${p.name}`} placeholder={spec.mode === "sql" ? "NULL" : "condition is skipped"} value={p.default ?? ""} onChange={(e) => setParam(p.name, { default: e.target.value || undefined })} />}</td></tr>; })}</tbody></table></div>
+                <td>{p.required ? <span className="small">{fixed ? "Part of the address" : "The call is refused"}</span> : <Input aria-label={`Default for ${p.name}`} placeholder={spec.mode === "sql" ? "NULL" : "condition is skipped"} value={p.default ?? ""} onChange={(e) => setParam(p.name, { default: e.target.value || undefined })} />}</td>
+                <td><Input aria-label={`Description of ${p.name}`} maxLength={200} value={p.about ?? ""} onChange={(e) => setParam(p.name, { about: e.target.value || undefined })} /></td></tr>; })}</tbody></table></div>
           </section>}
 
           <section className="panel">

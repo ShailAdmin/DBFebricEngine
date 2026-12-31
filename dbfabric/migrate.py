@@ -10,7 +10,7 @@ from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
-from . import changes, verify
+from . import changes, structure, transform, verify
 from . import types as T
 from .connectors import Column, Connector, ConnectorError, Filter, TableRef, explain
 from .pool import Pool
@@ -40,6 +40,7 @@ class Plan:
     read_columns: list[str]
     creates: bool
     source_keys: list[str] = field(default_factory=list)  # target names of the source's key columns, if all are copied
+    alter: dict[str, dict] = field(default_factory=dict)  # changes to values, by target column
     changed: Column | None = None  # copy only rows above the last value of this source column
     passes: list[list[Filter]] = field(default_factory=list)
     mark: tuple[str, str | None] | None = None
@@ -122,6 +123,14 @@ def build_plans(source: Connector, target: Connector, spec: dict, same_connectio
                 plan.problems.append(f"Column {c['source']} is no longer in {t['source']}.")
                 continue
             out_name = (c.get("target") or src.name).strip()
+            alter = c.get("change")
+            if alter:
+                try:
+                    transform.check(alter, src, {x.name: x for x in columns})
+                except ConnectorError as exc:
+                    plan.problems.append(str(exc))
+                    continue
+                src = Column(src.name, transform.result_type(alter, src.type), nullable=src.nullable or alter["do"] == "empty", pk=src.pk)
             if match:
                 dst = _similar(dst_columns, out_name)
                 if dst is None and open_ended:
@@ -144,7 +153,18 @@ def build_plans(source: Connector, target: Connector, spec: dict, same_connectio
             if dst.name in used:
                 plan.problems.append(f"Two columns are mapped to {dst.name}.")
             used.add(dst.name)
-            note = _narrowing(src, dst)
+            if alter:
+                plan.alter[dst.name] = alter
+                if (dst.pk or plan.mode == "upsert" and dst.name in plan.keys) and not transform.DOES[alter["do"]]:
+                    plan.problems.append(f"{dst.name} is a key, and this change would give several rows the same key. Use “Scramble” to hide a key.")
+                if alter["do"] == "empty" and not dst.nullable and not dst.auto:
+                    plan.problems.append(f"{dst.name} must have a value in the target, so it cannot be left empty.")
+                for value in transform.writes(alter):
+                    try:
+                        T.coerce(value, dst.type["kind"], dst.type.get("length"))
+                    except T.ConversionError as exc:
+                        plan.problems.append(f"{dst.name}: {exc}.")
+            note = _narrowing(src, dst) if not alter or alter["do"] != "fixed" else None
             if note:
                 plan.warnings.append(note)
             plan.read_columns.append(src.name)
@@ -189,6 +209,32 @@ def _plan_changes(plan: Plan, source: Connector, columns: list[Column], name: st
             plan.warnings.append(f"Rows without a value in {col.name} are only copied by the first run.")
         if not source.can_sort:
             plan.warnings.append("This source still reads the whole table each time, because it cannot search by that column. Only the changed rows are written.")
+
+
+class Shaper:
+    """Turns source rows into rows the target should hold."""
+
+    def __init__(self, p: Plan, source: Connector, schema: str | None, secret: bytes):
+        origin = {c.name: c.type["kind"] for c in source.columns(schema, p.source)}
+        self.columns = list(dict.fromkeys([*p.read_columns, *(n for a in p.alter.values() for n in transform.reads(a))]))
+        self.secret = secret
+        self.kinds = [(c.name, c.type["kind"], c.type.get("length") if c.type["kind"] == "string" else None, origin[r] == "json", self.columns.index(r), p.alter.get(c.name))
+                      for c, r in zip(p.ref.columns, p.read_columns)]
+        self.whole = any(a for *_, a in self.kinds)
+
+    def convert(self, raw: tuple, number: int) -> list:
+        out = []
+        row = dict(zip(self.columns, raw)) if self.whole else {}
+        for name, kind, length, from_json, at, alter in self.kinds:
+            value = raw[at]
+            try:
+                if alter:
+                    changed = transform.apply(alter, value, row, self.secret)
+                    from_json, value = from_json and changed is value, changed
+                out.append(T.coerce(value, kind, length, from_json))
+            except T.ConversionError as exc:
+                raise ConnectorError(f"Row {number}, column {name}: {exc}.") from None
+        return out
 
 
 def group_plans(target: Connector, plans: list[Plan]) -> list[list[Plan]]:
@@ -327,6 +373,8 @@ class Runner:
                         if target.transactional:
                             state["written"] = 0
                     self._save(rid, tables)
+            self._structure(source, target, spec, plans, tables, secrets)
+            self._save(rid, tables)
             odd = self._check(rid, source, target, spec, plans, tables, secrets)
             status = "failed" if failed == len(plans) else "partial" if failed else "mismatch" if odd else "done"
             says = [f"{failed} of {len(plans)} tables failed."] if failed else []
@@ -411,23 +459,43 @@ class Runner:
 
     def _rows(self, source: Connector, schema: str | None, p: Plan) -> Iterator[list[list]]:
         """The rows of one table as the target should hold them."""
-        origin = {c.name: c.type["kind"] for c in source.columns(schema, p.source)}
-        kinds = [(c.name, c.type["kind"], c.type.get("length") if c.type["kind"] == "string" else None, origin[r] == "json")
-                 for c, r in zip(p.ref.columns, p.read_columns)]
-        done = 0
+        shaper, done = Shaper(p, source, schema, self.store.mask_key), 0
         for filters in p.passes:
-            for part in source.read(schema, p.source, p.read_columns, filters=filters, batch=BATCH):
-                rows = []
-                for offset, raw in enumerate(part):
-                    out = []
-                    for (name, kind, length, from_json), value in zip(kinds, raw):
-                        try:
-                            out.append(T.coerce(value, kind, length, from_json))
-                        except T.ConversionError as exc:
-                            raise ConnectorError(f"Row {done + offset + 1}, column {name}: {exc}.") from None
-                    rows.append(out)
-                done += len(rows)
-                yield rows
+            for part in source.read(schema, p.source, shaper.columns, filters=filters, batch=BATCH):
+                yield [shaper.convert(raw, done + n) for n, raw in enumerate(part, 1)]
+                done += len(part)
+
+    def preview(self, source: Connector, target: Connector, spec: dict, table: str) -> dict:
+        """The first rows of a table, before and after the changes to their values."""
+        p = next((p for p in build_plans(source, target, {**spec, "tables": [t for t in spec["tables"] if t["source"] == table]})), None)
+        if p is None or p.problems:
+            raise ConnectorError(" ".join(p.problems) if p else "That table is not part of this migration.")
+        schema = spec.get("source_schema") or source.default_schema()
+        shaper = Shaper(p, source, schema, self.store.mask_key)
+        raw = [r for part in source.read(schema, p.source, shaper.columns, filters=p.filters, limit=5) for r in part]
+
+        def show(rows) -> list:
+            return [[None if v is None else T.to_text(v)[:200] for v in r] for r in rows]
+        at = [shaper.columns.index(c) for c in p.read_columns]
+        return {"source": p.read_columns, "target": p.ref.names, "changed": [n in p.alter for n in p.ref.names],
+                "before": show([r[i] for i in at] for r in raw), "after": show(shaper.convert(r, n) for n, r in enumerate(raw, 1))}
+
+    def _structure(self, source: Connector, target: Connector, spec: dict, plans: list[Plan], tables: list[dict], secrets: list[str]) -> None:
+        """Copy indexes and foreign keys. Problems here are reported and never fail the run."""
+        done = [p for p in plans if tables[p.index]["status"] == "done"]
+        if not spec.get("structure") or not done:
+            return
+        if not structure.supported(source) or not structure.supported(target):
+            found = {p.index: {"made": [], "left": ["Indexes and foreign keys can only be copied between relational databases."]} for p in done}
+        else:
+            try:
+                found = structure.copy(source, target, spec.get("source_schema") or source.default_schema(), done, secrets)
+            except Exception as exc:
+                log.warning("copying indexes failed", exc_info=True)
+                found = {p.index: {"made": [], "left": [f"Indexes and foreign keys were not copied: {explain(exc, secrets)}"]} for p in done}
+        for index, result in found.items():
+            if result["made"] or result["left"]:
+                tables[index]["structure"] = result
 
     def _check(self, rid: int, source: Connector, target: Connector, spec: dict, plans: list[Plan], tables: list[dict], secrets: list[str]) -> int:
         """Compare the tables that were loaded. Returns how many have a problem."""

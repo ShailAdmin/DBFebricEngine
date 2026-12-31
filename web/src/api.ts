@@ -47,24 +47,26 @@ export type Connection = {
 };
 export type SchemaInfo = { schemas: string[]; default: string | null; sql: boolean; sort: boolean; transactional: boolean };
 export type RowFilter = { column: string; op: string; value?: string; param?: string };
-export type MapColumn = { source: string; target: string; type?: ColType };
+export type Change = { do: "mask" | "email" | "hash" | "empty" | "fixed" | "fill" | "replace" | "template" | "trim" | "upper" | "lower" | "year"; keep?: number; value?: string; text?: string; pairs?: { from: string; to: string }[] };
+export type MapColumn = { source: string; target: string; type?: ColType; change?: Change };
+export type Preview = { source: string[]; target: string[]; changed: boolean[]; before: (string | null)[][]; after: (string | null)[][] };
 export type MapTable = { source: string; target: string; mode: "append" | "replace" | "upsert"; keys: string[]; filters: RowFilter[]; columns: MapColumn[] | null; changed?: string };
-export type MigrationSpec = { source_schema?: string; target_schema?: string; check?: "none" | "count" | "values"; tables: MapTable[] };
+export type MigrationSpec = { source_schema?: string; target_schema?: string; check?: "none" | "count" | "values"; structure?: boolean; tables: MapTable[] };
 export type Schedule = { on: boolean; kind: "interval" | "times"; minutes?: number; days?: number[]; times?: string[]; zone: string; retries: number; wait: number };
 export type AuditLine = { id: number; at: number; actor: string; action: string; target: string; detail: string; client: string };
-export type RunTable = { source: string; target: string; status: string; read: number; written: number; total: number | null; error?: string; note?: string; checked?: number; check?: { ok: boolean; text: string; examples?: string[] } };
+export type RunTable = { source: string; target: string; status: string; read: number; written: number; total: number | null; error?: string; note?: string; checked?: number; check?: { ok: boolean; text: string; examples?: string[] }; structure?: { made: string[]; left: string[] } };
 export type Run = { id: number; status: string; created: number; started: number | null; finished: number | null; error: string | null; tables: RunTable[]; actor: string | null; origin: "manual" | "schedule" | "retry"; attempt: number };
 export type Migration = { id: number; name: string; source_id: number; target_id: number; source: string; target: string; tables: number; last_run: Run | null; schedule: Schedule | null; next_run: number | null; retry_at: number | null };
 export type MigrationFull = { id: number; name: string; source_id: number; target_id: number; spec: MigrationSpec; schedule: Schedule | null; next_run: number | null; retry_at: number | null; marks: { source: string; value: string | null; updated: number }[] };
 export type PlanRow = { source: string; target: string; creates: boolean; mode: string; columns: number; problems: string[]; warnings: string[] };
-export type Param = { name: string; type: string; required?: boolean; default?: string };
+export type Param = { name: string; type: string; required?: boolean; default?: string; about?: string };
 export type EndpointSpec = {
   mode: "table" | "sql"; schema?: string; table?: string; sql?: string; fields: { column: string; name?: string }[]; filters: RowFilter[]; params: Param[];
-  order: { column: string; desc: boolean }[]; result: "list" | "one"; limit?: number; max_limit?: number; payload?: unknown; public?: boolean; not_found?: string;
+  order: { column: string; desc: boolean }[]; result: "list" | "one"; limit?: number; max_limit?: number; payload?: unknown; public?: boolean; not_found?: string; about?: string;
 };
 export type EndpointRow = { id: number; name: string; method: string; path: string; enabled: number; connection_id: number; connection: string; calls: number; errors: number; public: boolean; reads: string };
 export type EndpointFull = { id: number; name: string; method: string; path: string; enabled: number; connection_id: number; spec: EndpointSpec };
-export type ApiKey = { id: number; name: string; prefix: string; endpoints: number[] | null; created: number; last_used: number | null };
+export type ApiKey = { id: number; name: string; prefix: string; endpoints: number[] | null; created: number; last_used: number | null; expires: number | null; per_minute: number | null };
 export type Call = { at: number; status: number; ms: number; rows: number | null; key_name: string | null; client: string; error: string | null };
 
 export const OPS: [string, string][] = [

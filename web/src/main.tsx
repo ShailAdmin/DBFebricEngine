@@ -6,6 +6,7 @@ import { get, post } from "./api";
 import { Account, PasswordForm } from "./pages/Account";
 import { Audit } from "./pages/Audit";
 import { Databases, DatabasePage } from "./pages/Databases";
+import { Docs } from "./pages/Docs";
 import { EndpointEditor, Endpoints } from "./pages/Endpoints";
 import { Keys } from "./pages/Keys";
 import { MigrationEditor } from "./pages/MigrationEditor";
@@ -21,7 +22,7 @@ export type Session = { user: string | null; role: Role | null; source: "local" 
 
 const NAV: [string, string, string][] = [
   ["/", "Overview", "home"], ["/databases", "Databases", "database"], ["/migrations", "Migrations", "move"],
-  ["/endpoints", "API endpoints", "api"], ["/keys", "API keys", "key"],
+  ["/endpoints", "API endpoints", "api"], ["/keys", "API keys", "key"], ["/docs", "API documentation", "book"],
 ];
 
 function screen(path: string, session: Session) {
@@ -37,6 +38,7 @@ function screen(path: string, session: Session) {
   if (area === "users" && session.role === "admin") return <Users me={session.user!} />;
   if (area === "notifications" && session.role === "admin") return <Notifications />;
   if (area === "audit" && session.role === "admin") return <Audit />;
+  if (area === "docs") return <Docs signedIn />;
   if (area === "keys") return <Keys />;
   if (area === "account") return <Account session={session} />;
   return <Empty title="This page does not exist" action={<Link to="/" className="btn">Go to the overview</Link>}>The address may be old, or the item was deleted.</Empty>;
@@ -57,6 +59,7 @@ function App() {
   useEffect(() => setOpen(false), [path]);
   if (error) return <main className="bare"><Notice>{error}</Notice></main>;
   if (!session) return <main className="bare"><Loading /></main>;
+  if (path === "/docs" && (!session.user || session.must_change)) return <main id="main" className="opendocs"><Docs signedIn={false} /></main>;
   if (!session.user) return <SignIn session={session} onDone={load} />;
   if (session.must_change) return (
     <main className="bare stack"><h1>Choose your own password</h1><p className="none">You signed in with a temporary password. Pick a new one to continue.</p><PasswordForm label="Set password" onDone={load} /></main>

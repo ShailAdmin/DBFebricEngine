@@ -94,6 +94,8 @@ export function MigrationPage({ id }: { id: number }) {
                   <div className={"bar " + t.status + (t.status === "running" && t.total == null ? " unknown" : "")}><i style={{ width: `${part * 100}%` }} /></div>
                   {t.error && <p className="err">{t.error}</p>}
                   {t.note && <p className="hint">{t.note}</p>}
+                  {!!t.structure?.made.length && <p className="checked">Created {t.structure.made.join("; ")}.</p>}
+                  {t.structure?.left.map((x) => <p key={x} className="hint">{x}</p>)}
                   {t.status === "checking" && !!t.checked && <p className="hint">{t.checked.toLocaleString()} rows compared</p>}
                   {t.check && <p className={t.check.ok ? "checked" : "err"}>{t.check.text}</p>}
                   {!!t.check?.examples?.length && <ul className="examples">{t.check.examples.map((x) => <li key={x}>{x}</li>)}</ul>}
