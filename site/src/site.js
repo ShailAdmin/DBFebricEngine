@@ -1,13 +1,15 @@
 {
   const $ = (s) => document.querySelector(s), all = (s) => [...document.querySelectorAll(s)];
 
-  // In the test version there is no domain yet, so the app is on another port of this same server.
-  const { app, appPort } = document.documentElement.dataset;
-  if (appPort) {
+  // In the test version there is no domain yet, so each app is on another port of this same server.
+  const { app, appPort, scan, scanPort } = document.documentElement.dataset;
+  const move = (app, appPort) => {
     const here = `http://${location.hostname}:${appPort}`;
     all(`a[href^="${app}"]`).forEach((a) => { a.href = here + a.getAttribute("href").slice(app.length); });
-    all("form[action]").forEach((f) => { f.action = here + f.getAttribute("action").slice(app.length); });
-  }
+    all(`form[action^="${app}"]`).forEach((f) => { f.action = here + f.getAttribute("action").slice(app.length); });
+  };
+  if (appPort) move(app, appPort);
+  if (scanPort) move(scan, scanPort);
 
   const nav = $("#nav"), menu = $(".menu");
   const setMenu = (open) => { nav.classList.toggle("open", open); menu.setAttribute("aria-expanded", open); };
@@ -93,6 +95,19 @@
       $("#found").textContent = !q ? "" : n ? `${n} found` : "Not in the list. Write to us and tell us which one you use.";
     };
 
+  }
+
+  // The example findings on the security page. Without JavaScript, all of them show.
+  const picks = all("[data-find]");
+  const choose = (id) => { picks.forEach((b) => b.setAttribute("aria-pressed", b.dataset.find === id)); all(".fix").forEach((f) => { f.hidden = f.id !== id; }); };
+  picks.forEach((b) => { b.onclick = () => {
+    choose(b.dataset.find);
+    const fix = $(`#${b.dataset.find}`);  // on a phone the steps are below the list
+    if (fix.getBoundingClientRect().top > b.getBoundingClientRect().bottom) fix.scrollIntoView();
+  }; });
+  if (picks.length) choose(picks[0].dataset.find);
+
+  if ($(".plans")) {
     let term = "month", cur = "inr";
     const prices = () => {
       all(".price b[data-inr-month]").forEach((b) => { b.textContent = b.getAttribute(`data-${cur}-${term}`); });

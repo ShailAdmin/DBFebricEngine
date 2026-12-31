@@ -19,16 +19,16 @@
 <body>
 <a class="skip" href="#main">Skip to the content</a>
 {{test_note}}
+<nav class="products" aria-label="Products">
+  <a href="index.html"{{on_fabric}}><b>DB Fabric</b> <span>Move data and serve it as APIs</span></a>
+  <a href="cloud-security.html"{{on_scanner}}><b>Compliance and Security</b> <span>Find and fix security problems</span></a>
+</nav>
 <header class="top">
   <a class="logo" href="{{home}}#main"><img src="img/logo.svg" alt="{{company}}, home" width="160" height="32"></a>
   <button class="menu" type="button" aria-expanded="false" aria-controls="nav">Menu</button>
   <nav id="nav" aria-label="Main">
-    <a href="{{home}}#copy">Copy data</a>
-    <a href="{{home}}#apis">APIs</a>
-    <a href="{{home}}#databases">Databases</a>
-    <a href="{{home}}#pricing">Pricing</a>
-    <a href="{{home}}#company">Company</a>
-    <a class="signin" href="{{app_url}}">Sign in</a>
+    {{nav}}
+    <a class="signin" href="{{signin}}">Sign in</a>
     <a class="btn main" href="{{signup}}">Create an account</a>
   </nav>
 </header>
@@ -48,7 +48,7 @@
       <li><a href="terms.html">Terms of service</a></li>
       <li><a href="refunds.html">Cancellation and refunds</a></li>
     </ul>
-    <p class="marks">© {{company}}. Database names are trademarks of their owners, who are not connected with DB Fabric.</p>
+    <p class="marks">© {{company}}. Names of databases, clouds and other products are trademarks of their owners, who are not connected with us.</p>
   </div>
 </footer>
 <script src="site.js"></script>
