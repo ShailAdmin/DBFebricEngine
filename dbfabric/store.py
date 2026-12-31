@@ -36,7 +36,8 @@ KEEP_CALLS = 20000
 KEEP_AUDIT = 200000
 
 # Changes made after the first release, applied once each, in order. Never edit an
-# entry that has shipped: installed copies have already run it.
+# entry that has shipped: installed copies have already run it. SQLite comes from the
+# server, so use only what version 3.34 knows (no outer columns in ORDER BY, no HAVING without GROUP BY).
 UPGRADES = [
     """
     ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'reader';
@@ -86,19 +87,19 @@ UPGRADES = [
     ALTER TABLE runs ADD COLUMN actor_id INTEGER REFERENCES users(id) ON DELETE SET NULL;
     CREATE INDEX runs_by_actor ON runs(actor_id);
     UPDATE connections SET created_by = coalesce(
-      (SELECT u.id FROM audit a JOIN users u ON u.username=a.actor AND u.created<=a.at WHERE a.action='Database connection added' AND abs(a.at-connections.created)<2 ORDER BY abs(a.at-connections.created) LIMIT 1),
-      (SELECT min(id) FROM users HAVING count(*)=1));
+      (SELECT u.id FROM audit a JOIN users u ON u.username=a.actor AND u.created<=a.at WHERE a.action='Database connection added' AND a.at>=connections.created AND a.at<connections.created+2 ORDER BY a.id LIMIT 1),
+      (SELECT id FROM users WHERE (SELECT count(*) FROM users)=1));
     UPDATE migrations SET created_by = coalesce(
-      (SELECT u.id FROM audit a JOIN users u ON u.username=a.actor AND u.created<=a.at WHERE a.action='Migration created' AND abs(a.at-migrations.created)<2 ORDER BY abs(a.at-migrations.created) LIMIT 1),
-      (SELECT min(id) FROM users HAVING count(*)=1));
+      (SELECT u.id FROM audit a JOIN users u ON u.username=a.actor AND u.created<=a.at WHERE a.action='Migration created' AND a.at>=migrations.created AND a.at<migrations.created+2 ORDER BY a.id LIMIT 1),
+      (SELECT id FROM users WHERE (SELECT count(*) FROM users)=1));
     UPDATE endpoints SET created_by = coalesce(
-      (SELECT u.id FROM audit a JOIN users u ON u.username=a.actor AND u.created<=a.at WHERE a.action='API endpoint created' AND abs(a.at-endpoints.created)<2 ORDER BY abs(a.at-endpoints.created) LIMIT 1),
-      (SELECT min(id) FROM users HAVING count(*)=1));
+      (SELECT u.id FROM audit a JOIN users u ON u.username=a.actor AND u.created<=a.at WHERE a.action='API endpoint created' AND a.at>=endpoints.created AND a.at<endpoints.created+2 ORDER BY a.id LIMIT 1),
+      (SELECT id FROM users WHERE (SELECT count(*) FROM users)=1));
     UPDATE api_keys SET created_by = coalesce(
-      (SELECT u.id FROM audit a JOIN users u ON u.username=a.actor AND u.created<=a.at WHERE a.action='API key created' AND abs(a.at-api_keys.created)<2 ORDER BY abs(a.at-api_keys.created) LIMIT 1),
-      (SELECT min(id) FROM users HAVING count(*)=1));
+      (SELECT u.id FROM audit a JOIN users u ON u.username=a.actor AND u.created<=a.at WHERE a.action='API key created' AND a.at>=api_keys.created AND a.at<api_keys.created+2 ORDER BY a.id LIMIT 1),
+      (SELECT id FROM users WHERE (SELECT count(*) FROM users)=1));
     UPDATE runs SET actor_id = coalesce((SELECT id FROM users u WHERE u.username=runs.actor AND u.created<=runs.created),
-      (SELECT min(id) FROM users HAVING count(*)=1 AND runs.actor IS NULL)) WHERE origin='manual';
+      (SELECT id FROM users WHERE runs.actor IS NULL AND (SELECT count(*) FROM users)=1)) WHERE origin='manual';
     """,
 ]
 
