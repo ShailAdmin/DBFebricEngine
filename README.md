@@ -272,7 +272,7 @@ The installer prints the address and a setup code. The first account belongs to 
 - **Only reads.** Every call to a cloud goes through a list of allowed reads, and AWS roles are used with a session policy that allows less than the role itself.
 - **CIS Benchmark.** Checks refer to control numbers of the CIS AWS Foundations Benchmark 7.1.0, with texts of our own. CIS allows commercial use only to members, so customers do not see the numbers until the operator turns them on. The results are no certification.
 - **HTTPS.** Needed before customers use it. Follow "Turn on HTTPS" above with `deploy/nginx-scanfabric.conf` and `sudo deploy/install-scanfabric.sh --host 127.0.0.1`. Then enter the address under Service settings.
-- **Roles in other AWS accounts.** Run the service on a server with an IAM role that may call `sts:AssumeRole`.
+- **Roles in other AWS accounts.** Run the service on a server with an IAM role that may call `sts:AssumeRole`. Until the server has one, the page for connecting AWS shows how to create it, and gives out no template, because AWS needs to know whom to trust (`TrustedPrincipal`).
 - **Back up** `/var/lib/scanfabric`. It holds the database and the key that saved credentials are encrypted with, so keep the copy safe.
 - **Forgotten password of the last admin:** `sudo -u scanfabric sh -c 'cd /opt/scanfabric && SCANFABRIC_DATA=/var/lib/scanfabric venv/bin/python -m scanfabric reset-password EMAIL'`
 - **Develop.** The console is in `scan-web/` and is built into `scanfabric/static` with `npm run build`. Tests: `cd tests && python -m pytest test_scan_*.py`.

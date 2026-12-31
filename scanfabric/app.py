@@ -495,7 +495,7 @@ def create_app(store: Store | None = None, clock: bool = True) -> FastAPI:
 
     # ---- platforms ----------------------------------------------------------------------------------
     def works_as() -> dict | None:
-        if time.time() - identity["at"] > (600 if identity["is"] else 60):
+        if time.time() - identity["at"] > (600 if identity["is"] else 10):
             identity["is"], identity["at"] = aws.server_identity(), time.time()
         return identity["is"]
 
@@ -527,9 +527,17 @@ def create_app(store: Store | None = None, clock: bool = True) -> FastAPI:
                 "secure": address(request).startswith("https://"), "checks": {k: sum(c.provider == k for c in ALL.values()) for k in KINDS}}
 
     @app.get("/internal/aws-role.yaml")
-    def role_template(whole: bool = False, me: dict = Depends(maintainer)):
-        who = works_as()
-        return Response(aws.template(who["arn"] if who else "", me["org"]["external_id"], whole), media_type="application/yaml", headers={"Content-Disposition": f'attachment; filename="scan-{"organisation" if whole else "role"}.yaml"'})
+    def role_template(whole: bool = False, principal: str = "", me: dict = Depends(maintainer)):
+        """`principal` is the customer's own user, when this service signs in with a key of that user."""
+        principal = principal.strip()
+        if principal and not aws.PRINCIPAL.fullmatch(principal):
+            raise HTTPException(400, "The address of the user looks like arn:aws:iam::123456789012:user/security-scan. It is on the user's page in IAM.")
+        if not principal:
+            who = works_as()
+            if not who:  # AWS refuses a role that nobody may use, so there is nothing useful to download
+                raise HTTPException(409, "This server has no AWS role yet, so the template would not say who may use the role. The page for connecting AWS shows how to add one.")
+            principal = who["arn"]
+        return Response(aws.template(principal, me["org"]["external_id"], whole), media_type="application/yaml", headers={"Content-Disposition": f'attachment; filename="scan-{"organisation" if whole else "role"}.yaml"'})
 
     def looked_at(body: PlatformIn, me: dict, old: dict | None = None) -> tuple[dict, dict, dict]:
         m, own = providers.module(body.kind), me["org"]["plan"] == plans.OWN

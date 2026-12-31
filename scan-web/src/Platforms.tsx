@@ -55,11 +55,11 @@ export function Platforms() {
 
 // ---- connecting ---------------------------------------------------------------------
 export function Connect({ kind }: { kind: Kind }) {
-  const { data: help, error } = useData(() => get<Help>("/connect"), []);
+  const { data: help, error, reload } = useData(() => get<Help>("/connect"), []);
   if (!(kind in KINDS)) return <Empty title="This page does not exist" action={<Link to="/platforms" className="btn">Platforms</Link>}>The address may be old.</Empty>;
   if (!help) return <Page title={KINDS[kind]}>{error ? <Notice>{error}</Notice> : <Loading />}</Page>;
   return <Page title={<>{kind === "server" ? "Add servers" : kind === "web" ? "Add a web application" : `Connect ${KINDS[kind]}`} <Preview kind={kind} /></>} sub={`${help.checks[kind]} checks, each with the steps to fix what it finds.`} actions={<Link to="/platforms" className="btn">Platforms</Link>}>
-    {kind === "server" ? <Servers help={help} /> : <Form kind={kind} help={help} />}</Page>;
+    {kind === "server" ? <Servers help={help} /> : <Form kind={kind} help={help} again={reload} />}</Page>;
 }
 
 function Servers({ help }: { help: Help }) {
@@ -80,7 +80,7 @@ const START: Record<string, Record<string, any>> = {
   aws: { auth: "role", account_id: "", role: "", whole: false, leave_out: "", regions: "" }, azure: { tenant: "", client_id: "", whole: true, subscription: "", leave_out: "" }, gcp: { whole: true, project: "", leave_out: "" }, web: { url: "" },
 };
 
-function Form({ kind, help, old, onSaved }: { kind: Exclude<Kind, "server">; help: Help; old?: Platform; onSaved?: () => void }) {
+function Form({ kind, help, again, old, onSaved }: { kind: Exclude<Kind, "server">; help: Help; again?: () => void; old?: Platform; onSaved?: () => void }) {
   const [name, setName] = useState(old?.name ?? "");
   const [c, setC] = useState<Record<string, any>>(old ? { ...START[kind], ...old.config } : START[kind]);
   const [secrets, setSecrets] = useState<Record<string, string>>({});
@@ -132,34 +132,51 @@ function Form({ kind, help, old, onSaved }: { kind: Exclude<Kind, "server">; hel
       <div className="actions"><Button type="submit" kind="main" busy={busy === "save"} disabled={!!busy}>{old ? "Save" : kind === "web" ? "Add and prove ownership" : "Connect and scan"}</Button>{kind !== "web" && !old && <Button busy={busy === "test"} disabled={!!busy} onClick={() => act("test")}>Test</Button>}</div>
     </form>
   );
-  return old ? form : <div className="guide">{form}<Steps kind={kind} c={c} help={help} /></div>;
+  return old ? form : <div className="guide">{form}<Steps kind={kind} c={c} help={help} again={again} /></div>;
 }
 
 const Secret = ({ text }: { text: string }) => <div className="secret"><code>{text}</code><Copy text={text} /></div>;
 
-function Steps({ kind, c, help }: { kind: Kind; c: Record<string, any>; help: Help }) {
+function Steps({ kind, c, help, again }: { kind: Kind; c: Record<string, any>; help: Help; again?: () => void }) {
   if (kind === "web") return <section className="panel fix"><h2>What happens next</h2><ol><li>You prove that the site is yours, with a DNS record or a small file. Nothing is scanned before that.</li><li>The scan opens up to 25 pages and makes at most 220 requests, one after another.</li><li>It tries harmless test values in search fields and links. It does not send forms that change something, does not sign in, and does not guess passwords.</li></ol><p>Tell your hosting company first if your contract asks for it.</p></section>;
   if (kind === "azure") return <AzureSteps whole={c.whole} subscription={c.subscription} />;
   if (kind === "gcp") return <GoogleSteps whole={c.whole} project={c.project} />;
-  return <AwsSteps c={c} help={help} />;
+  return <AwsSteps c={c} help={help} again={again} />;
 }
 
 const Command = ({ text }: { text: string }) => <div className="command"><code>{text}</code><Copy text={text} label="" /></div>;
 /** What somebody typed, if it can go into a command as it is. */
 const safe = (v: string | undefined, or: string) => (v && /^[\w.-]+$/.test(v.trim()) ? v.trim() : or);
 
-function AwsSteps({ c, help }: { c: Record<string, any>; help: Help }) {
-  const file = `/internal/aws-role.yaml${c.whole ? "?whole=true" : ""}`;
+/** For the company that runs the service: without a role on the server, no account can say whom to let in. */
+function ServerRole({ help, own, again }: { help: Help; own: boolean; again?: () => void }) {
+  const allow = JSON.stringify({ Version: "2012-10-17", Statement: [{ Effect: "Allow", Action: "sts:AssumeRole", Resource: `arn:aws:iam::*:role/${help.role}` }] }, null, 2);
+  return <section className="panel fix"><h2>First give this server an AWS role</h2>
+    <p>The template has to name who may use the new role, as <code>TrustedPrincipal</code>. That is the role of the server that this service runs on, and it has none yet. You do this once.</p>
+    <ol>
+      <li>Sign in to the AWS account that the server runs in. In IAM, open Roles and create a role. Choose AWS service, then EC2. Name it, for example, <code>security-scanner</code>.{own && <> Attach the AWS policy <code>SecurityAudit</code>.</>}</li>
+      <li>Open the new role, choose Add permissions, then Create inline policy, and paste this as JSON:<Command text={allow} /></li>
+      <li>In EC2, select the server, then Actions, Security, Modify IAM role, and choose the new role. If the server already has a role, add the policy to that one instead.</li>
+      <li>Wait a minute, then check again. The template appears here, with everything filled in.<div className="actions"><Button onClick={again}>Check again</Button></div></li></ol>
+    <h3>If you already tried the template</h3><p>Delete the failed stack in CloudFormation, then download the template again.</p>
+    <p>If the server does not run in AWS, choose Access key instead.</p></section>;
+}
+
+function AwsSteps({ c, help, again }: { c: Record<string, any>; help: Help; again?: () => void }) {
+  const [user, setUser] = useState("");
+  if (c.auth !== "keys" && !help.aws) return help.own ? <ServerRole help={help} own={c.auth === "server"} again={again} /> : <section className="panel fix"><h2>What to set up in AWS</h2><Notice tone="warn">Roles are not available at the moment. Use an access key, or write to us.</Notice></section>;
+  const known = /^arn:aws:iam::\d{12}:user\/[\w+=,.@/-]+$/.test(user.trim());
+  const file = "/internal/aws-role.yaml?" + new URLSearchParams({ ...(c.whole && { whole: "true" }), ...(c.auth === "keys" && { principal: user.trim() }) });
   return <section className="panel fix"><h2>What to set up in AWS</h2>
-    {c.auth === "role" && !help.aws && <Notice tone="warn">{help.own ? "This server has no AWS role yet, so it cannot use roles in other accounts. Attach one to the server, or use an access key." : "Roles are not available at the moment. Use an access key, or write to us."}</Notice>}
-    {c.auth === "server" && (help.aws ? <p>The server works as <code>{help.aws.arn}</code>.</p> : <Notice tone="warn">This server has no AWS role yet.</Notice>)}
+    {c.auth === "server" && help.aws && <p>The server works as <code>{help.aws.arn}</code>.</p>}
     <ol>
       {c.auth === "server" && <li>Attach a role with the AWS policy <code>SecurityAudit</code> to the server that this service runs on.</li>}
       {c.auth === "keys" && <><li>Create a user in IAM without console access{c.whole && ", in the management account"}, and attach the AWS policy <code>SecurityAudit</code>.</li><li>Create an access key for it.</li></>}
       {c.whole ? <>
-        <li>Download the <a href={file}>template for the whole organisation</a>. It creates a role that can only read settings, in the management account and in every other account.</li>
+        {c.auth === "keys" && <li>Enter the ARN of the user, which is on its page in IAM.<Input aria-label="ARN of the user" placeholder="arn:aws:iam::123456789012:user/security-scan" value={user} onChange={(e) => setUser(e.target.value)} /></li>}
+        <li>Download the {c.auth !== "keys" || known ? <a href={file}>template for the whole organisation</a> : <>template for the whole organisation. The link appears when the ARN is filled in</>}. It creates a role that can only read settings, in the management account and in every other account.</li>
         <li>Sign in to the <b>management account</b> as an administrator, open CloudShell, and upload the file with Actions, Upload file.</li>
-        <li>Run this. The first line lets CloudFormation work in all accounts, and the second creates the roles.{c.auth === "keys" && <> Replace <code>USER_ARN</code> with the address of the user.</>}<Command text={`aws cloudformation activate-organizations-access\naws cloudformation deploy --stack-name compliance-and-security --template-file scan-organisation.yaml --capabilities CAPABILITY_NAMED_IAM --parameter-overrides OrganizationRoot=$(aws organizations list-roots --query 'Roots[0].Id' --output text)${c.auth === "keys" ? " TrustedPrincipal=USER_ARN" : ""}`} /></li>
+        <li>Run this. The first line lets CloudFormation work in all accounts, and the second creates the roles.<Command text={`aws cloudformation activate-organizations-access\naws cloudformation deploy --stack-name compliance-and-security --template-file scan-organisation.yaml --capabilities CAPABILITY_NAMED_IAM --parameter-overrides OrganizationRoot=$(aws organizations list-roots --query 'Roots[0].Id' --output text)`} /></li>
         {c.auth !== "role" && <li>Allow {c.auth === "keys" ? "the user" : "this server's role"} the action <code>sts:AssumeRole</code> on <code>arn:aws:iam::*:role/{help.role}</code>.</li>}
         <li>{c.auth === "role" ? "Enter the ID of the management account and press Test." : "Press Test."} You see every account, and can leave some out.</li></>
         : c.auth === "role" && <><li>Download the <a href={file}>CloudFormation template</a>. It creates a role that can only read settings.</li>

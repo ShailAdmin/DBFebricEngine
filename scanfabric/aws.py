@@ -26,6 +26,7 @@ from .providers import Failed, Place, Problem, kept
 
 ROLE = "ScanFabricReadOnly"
 HOME = "us-east-1"
+PRINCIPAL = re.compile(r"arn:aws:iam::\d{12}:(role|user)/[\w+=,.@/-]{1,576}")
 READS = re.compile(r"^(Get|List|Describe|BatchGet)|^(AssumeRole|GenerateCredentialReport)$")
 CONFIG = Config(retries={"mode": "adaptive", "max_attempts": 6}, connect_timeout=8, read_timeout=40, max_pool_connections=4, user_agent_extra="ScanFabric")
 AUDIT = "arn:aws:iam::aws:policy/SecurityAudit"

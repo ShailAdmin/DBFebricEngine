@@ -222,10 +222,26 @@ def test_script(desk):
     text = desk.boss.get("/agent.sh").text
     assert 'SERVICE="http://testserver"' in text and "@@" not in text
     assert subprocess.run(["sh", "-n"], input=text, text=True).returncode == 0
-    assert "sf-" in desk.boss.get("/internal/aws-role.yaml").text and "@@" not in desk.boss.get("/internal/aws-role.yaml").text
     bad = desk.browser().post("/agent/report", content="x", headers={"Authorization": "Bearer sft_nope"})
     assert bad.status_code == 400
     assert desk.browser().post("/agent/report", content=b"x" * (server.MOST + 1)).status_code == 413
+
+
+def test_aws_template_names_who_is_trusted(desk, monkeypatch):
+    monkeypatch.setattr(app_module.aws, "server_identity", lambda: None)
+    for url in ("/internal/aws-role.yaml", "/internal/aws-role.yaml?whole=true"):
+        r = desk.boss.get(url)
+        assert r.status_code == 409 and "no AWS role yet" in r.json()["detail"]
+    user = "arn:aws:iam::111122223333:user/scan"
+    assert f'Default: "{user}"' in desk.boss.get("/internal/aws-role.yaml", params={"whole": "true", "principal": user}).text
+    for wrong in ("*", "arn:aws:iam::111122223333:root", user + '"\n    X: "y'):
+        assert desk.boss.get("/internal/aws-role.yaml", params={"principal": wrong}).status_code == 400
+    # as soon as the server has a role, it is filled in
+    monkeypatch.setattr(app_module.aws, "server_identity", lambda: {"account": "111122223333", "arn": "arn:aws:iam::111122223333:role/scanner"})
+    later = time.time() + 11
+    monkeypatch.setattr(app_module.time, "time", lambda: later)
+    text = desk.boss.get("/internal/aws-role.yaml?whole=true").text
+    assert text.count('Default: "arn:aws:iam::111122223333:role/scanner"') == 2 and "sf-" in text and "@@" not in text
 
 
 def test_old_sqlite():
