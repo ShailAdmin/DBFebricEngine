@@ -261,13 +261,14 @@ The installer prints the address and a setup code. The first account belongs to 
 
 | Platform | Checks | How it gets in |
 | --- | --- | --- |
-| Amazon Web Services | 125 | A read-only role from a CloudFormation template, for one account or a whole organisation. Also an access key or, for your own company, the server's role |
-| Microsoft Azure | 28 | An app registration with the Reader role, for one or all subscriptions |
-| Google Cloud | 22 | A service account with the Viewer and Security Reviewer roles, for one or all projects |
+| Amazon Web Services | 125 | A read-only role from a CloudFormation template, for one account, or one that puts the role into every account of an organisation, also those that join later. Also an access key or, for your own company, the server's role |
+| Microsoft Azure | 29 | An app registration with the Reader role, for one subscription, a management group or the whole directory |
+| Google Cloud | 31 | A service account with the Viewer and Security Reviewer roles, for one project or a whole organisation. With Organization Viewer, the settings of the organisation itself are checked too |
 | Linux servers, on your premises or anywhere | 20 | A script that you run on the server. It reports every night and never sends passwords, keys, files or logs |
 | Web applications | 21 | From outside, after a DNS record or a file proves that the site is yours |
 
 - **What was tested.** The AWS checks run against a simulation (moto), which does not cover every service, and Azure and Google Cloud against made-up answers in their published formats. None has scanned a real cloud account yet, so the three are marked as preview until the operator takes the mark off under Service settings. The script for servers ran on Ubuntu 24.04 only. The web checks run against a deliberately weak test site.
+- **Whole organisations.** Each platform page has the commands to set this up. Test lists every account, subscription or project, and lets you leave some out. Each one counts towards the plan. The commands were checked against the providers' documentation, but not run in a real organisation yet.
 - **Only reads.** Every call to a cloud goes through a list of allowed reads, and AWS roles are used with a session policy that allows less than the role itself.
 - **CIS Benchmark.** Checks refer to control numbers of the CIS AWS Foundations Benchmark 7.1.0, with texts of our own. CIS allows commercial use only to members, so customers do not see the numbers until the operator turns them on. The results are no certification.
 - **HTTPS.** Needed before customers use it. Follow "Turn on HTTPS" above with `deploy/nginx-scanfabric.conf` and `sudo deploy/install-scanfabric.sh --host 127.0.0.1`. Then enter the address under Service settings.

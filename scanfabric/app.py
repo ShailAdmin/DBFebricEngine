@@ -388,8 +388,8 @@ def create_app(store: Store | None = None, clock: bool = True) -> FastAPI:
             history = [{"at": s["finished"], **json.loads(s["summary"])["levels"]} for s in reversed(store.all("SELECT finished, summary FROM scans WHERE target_id=? AND status='done' ORDER BY id DESC LIMIT 20", tid))]
         return {**summary(store, me["org_id"], tid), "fixed": fixed, "new": new, "worst": now, "history": history, "areas": areas(me, tid), "first": [c for c in check_rows(me, tid) if c["open"]][:6]}
 
-    def check_rows(me: dict, target: int | None, provider: str = "") -> list[dict]:
-        where, args = narrowed(me["org_id"], target)
+    def check_rows(me: dict, target: int | None, account: str = "") -> list[dict]:
+        where, args = narrowed(me["org_id"], target, account)
         with store.lock:
             looked = {r["check_id"]: dict(r) for r in store.db.execute(f"SELECT check_id, sum(passed) AS passed, sum(failed) AS failed, sum(error IS NOT NULL) AS errors, count(*) AS places FROM results WHERE {where} GROUP BY check_id", args)}
             wrong = {r["check_id"]: dict(r) for r in store.db.execute(f"SELECT check_id, count(*) AS open, min(severity) AS worst, min(name) AS example, min(title) AS title FROM findings WHERE {where} AND {OPEN} GROUP BY check_id", args)}
@@ -397,7 +397,7 @@ def create_app(store: Store | None = None, clock: bool = True) -> FastAPI:
         out = []
         for cid, r in looked.items():
             c = ALL.get(cid)
-            if c and (not provider or c.provider == provider):
+            if c:
                 w = wrong.get(cid, {})
                 out.append({"id": cid, "title": c.title, "severity": SEVERITIES[w["worst"]] if w else c.severity, "area": c.area, "provider": c.provider, "open": w.get("open", 0), "example": w.get("example"), "passed": r["passed"],
                             "accepted": taken.get(cid, 0), "errors": r["errors"], "places": r["places"], "looked": r["passed"] + r["failed"]})
@@ -413,15 +413,15 @@ def create_app(store: Store | None = None, clock: bool = True) -> FastAPI:
         return sorted(out.values(), key=lambda a: a["good"] / a["all"])
 
     @app.get("/internal/checks")
-    def checks(target: int | None = None, me: dict = Depends(reader)):
-        return check_rows(me, chosen(target, me))
+    def checks(target: int | None = None, account: str = "", me: dict = Depends(reader)):
+        return check_rows(me, chosen(target, me), account)
 
     @app.get("/internal/checks/{cid}")
-    def one_check(cid: str, target: int | None = None, show: Literal["open", "accepted", "fixed"] = "open", offset: int = 0, me: dict = Depends(reader)):
+    def one_check(cid: str, target: int | None = None, account: str = "", show: Literal["open", "accepted", "fixed"] = "open", offset: int = 0, me: dict = Depends(reader)):
         c = ALL.get(cid)
         if not c:
             raise HTTPException(404, "This check does not exist.")
-        where, args = narrowed(me["org_id"], chosen(target, me))
+        where, args = narrowed(me["org_id"], chosen(target, me), account)
         args |= {"check": cid, "offset": max(0, offset)}
         state = {"open": OPEN, "accepted": "state='open' AND accepted IS NOT NULL AND (accepted_until IS NULL OR accepted_until>=:now)", "fixed": "state='fixed'"}
         with store.lock:
@@ -511,6 +511,14 @@ def create_app(store: Store | None = None, clock: bool = True) -> FastAPI:
         rows = store.all("SELECT * FROM targets WHERE org_id=? ORDER BY kind, name", me["org_id"])
         return {"platforms": [shown_platform(t, me) for t in rows], "limits": plans.limits(store, me["org"]), "used": plans.used(store, me["org_id"])}
 
+    @app.get("/internal/platforms/{tid}/accounts")
+    def accounts(tid: int, me: dict = Depends(reader)):
+        """How each account of a platform stands, the worst first."""
+        platform(tid, me)
+        rows = store.all("SELECT account, max(account_name) AS name FROM results WHERE target_id=? GROUP BY account", tid)
+        out = [{"id": r["account"], "name": r["name"], **summary(store, me["org_id"], tid, r["account"])} for r in rows]
+        return sorted(out, key=lambda a: (-a["levels"]["critical"], -a["levels"]["high"], a["name"].lower()))
+
     @app.get("/internal/connect")
     def connect_help(request: Request, me: dict = Depends(maintainer)):
         """What somebody needs to let this service in."""
@@ -519,10 +527,9 @@ def create_app(store: Store | None = None, clock: bool = True) -> FastAPI:
                 "secure": address(request).startswith("https://"), "checks": {k: sum(c.provider == k for c in ALL.values()) for k in KINDS}}
 
     @app.get("/internal/aws-role.yaml")
-    def role_template(me: dict = Depends(maintainer)):
+    def role_template(whole: bool = False, me: dict = Depends(maintainer)):
         who = works_as()
-        text = (Path(__file__).parent / "role.yaml").read_text().replace("@@PRINCIPAL@@", who["arn"] if who else "").replace("@@EXTERNAL@@", me["org"]["external_id"]).replace("@@EXTRA@@", "\n".join(f"                  - {a}" for a in aws.EXTRA))
-        return Response(text, media_type="application/yaml", headers={"Content-Disposition": 'attachment; filename="scan-fabric-role.yaml"'})
+        return Response(aws.template(who["arn"] if who else "", me["org"]["external_id"], whole), media_type="application/yaml", headers={"Content-Disposition": f'attachment; filename="scan-{"organisation" if whole else "role"}.yaml"'})
 
     def looked_at(body: PlatformIn, me: dict, old: dict | None = None) -> tuple[dict, dict, dict]:
         m, own = providers.module(body.kind), me["org"]["plan"] == plans.OWN

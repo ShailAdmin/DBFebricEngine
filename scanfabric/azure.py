@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 
+from .providers import kept
 from .rest import Failed, Problem, RestPlace, Tokens, send
 
 FIELDS = ("tenant", "client_id", "whole", "subscription", "leave_out")
@@ -79,20 +80,23 @@ def _subscriptions(config: dict, t: Tokens) -> list[tuple[str, str]]:
         found = [(s["subscriptionId"], s["displayName"]) for s in root.pages(f"{ARM}/subscriptions?api-version=2022-12-01", "value", lambda got, _: got.get("nextLink")) if s.get("state") in ("Enabled", "Warned", "PastDue")]
     except Failed as exc:
         raise Problem(f"Azure refused: {exc}") from None
-    leave = set(config["leave_out"].split(", "))
-    found = [s for s in found if s[0] not in leave and (config["whole"] or s[0] == config["subscription"])]
+    found = [s for s in found if config["whole"] or s[0] == config["subscription"]]
     if not found:
         raise Problem("The app registration cannot see " + ("any subscription" if config["whole"] else "this subscription") + ". Give it the Reader role on the subscription or on a management group. That can take a few minutes to work.")
     return sorted(found, key=lambda s: s[1].lower())
 
 
 def test(config: dict, secrets: dict, external_id: str, own: bool) -> dict:
-    return {"accounts": [{"id": i, "name": n} for i, n in _subscriptions(config, tokens(config, secrets))], "unreachable": []}
+    every = [{"id": i, "name": n} for i, n in _subscriptions(config, tokens(config, secrets))]
+    accounts, out = kept(every, config) if config["whole"] else (every, [])
+    if not accounts:
+        raise Problem("Every subscription is left out. Choose at least one.")
+    return {"accounts": accounts, "unreachable": [], "left_out": out}
 
 
 def places(config: dict, secrets: dict, external_id: str, own: bool, limit: int | None = None):
     t = tokens(config, secrets)
-    found = _subscriptions(config, t)
+    found = [(a["id"], a["name"]) for a in test(config, secrets, external_id, own)["accounts"]]
     if limit is not None and len(found) > limit:
         raise Problem(f"The app registration sees {len(found)} subscriptions, and your plan has room for {limit}. Leave some out, or choose a larger plan.")
     return [(i, n, lambda i=i, n=n: [AzurePlace(t, i, n, "global", ("account", "organization") if i == found[0][0] else ("account",))]) for i, n in found]

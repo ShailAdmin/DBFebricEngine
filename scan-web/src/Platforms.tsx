@@ -1,11 +1,12 @@
 import { type FormEvent, type ReactNode, useContext, useEffect, useState } from "react";
-import { ago, count, day, del, get, type Kind, KINDS, LEVELS, num, type Platform, type Platforms as Data, post, put, type Scan, type Schedule, when } from "./api";
+import { ago, count, day, del, get, type Kind, KINDS, LEVELS, num, type Platform, type Platforms as Data, post, put, type Scan, type Schedule, type Summary, when } from "./api";
 import { Sev } from "./Findings";
 import { SessionCtx } from "./main";
 import { Button, Confirm, Copy, Dialog, Empty, Field, go, Input, Link, Loading, Notice, Page, Segmented, Select, Status, useCan, useData, useToast } from "./ui";
 
 type Help = { external_id: string; aws: { account: string; arn: string } | null; role: string; own: boolean; agent: string; secure: boolean; checks: Record<Kind, number> };
-type Found = { accounts: { id: string; name: string }[]; unreachable: string[] };
+type Account = { id: string; name: string };
+type Found = { accounts: Account[]; unreachable: string[]; left_out?: Account[]; organisations?: string[] };
 const ABOUT: Record<Kind, string> = {
   aws: "One account, or every account of an organisation.", azure: "One subscription, or every subscription in the directory.", gcp: "One project, or every project in the organisation.",
   server: "Linux servers in your own rooms or in any cloud. You run a script on them.", web: "What an attacker sees from outside. You prove first that the site is yours.",
@@ -103,8 +104,11 @@ function Form({ kind, help, old, onSaved }: { kind: Exclude<Kind, "server">; hel
     } catch (x) { setError((x as Error).message); setFound(null); }
     setBusy("");
   };
+  const out = String(c.leave_out ?? "").split(/[\s,;]+/).filter(Boolean);
+  const flip = (id: string) => setC({ ...c, leave_out: (out.includes(id) ? out.filter((x) => x !== id) : [...out, id]).join(", ") });
+  const every = found ? [...found.accounts, ...(found.left_out ?? [])] : [];
   const units = { aws: ["account", "accounts"], azure: ["subscription", "subscriptions"], gcp: ["project", "projects"], web: ["", ""] }[kind];
-  const scope = <Field label="What to scan">{() => <Segmented label="What to scan" value={c.whole ? "all" : "one"} options={[["one", `One ${units[0]}`], ["all", kind === "aws" ? "The whole organisation" : `All ${units[1]}`]]} onChange={(v) => change("whole", v === "all")} />}</Field>;
+  const scope = <Field label="What to scan">{() => <Segmented label="What to scan" value={c.whole ? "all" : "one"} options={[["one", `One ${units[0]}`], ["all", kind === "azure" ? "All subscriptions" : "The whole organisation"]]} onChange={(v) => change("whole", v === "all")} />}</Field>;
   const form = (
     <form className="panel stack" onSubmit={(e: FormEvent) => { e.preventDefault(); act("save"); }}>
       <Field label="Name">{(id) => <Input id={id} required maxLength={100} placeholder={kind === "web" ? "Online shop" : "Production"} value={name} onChange={(e) => setName(e.target.value)} />}</Field>
@@ -120,6 +124,10 @@ function Form({ kind, help, old, onSaved }: { kind: Exclude<Kind, "server">; hel
         {scope}{c.whole ? text("leave_out", "Projects to leave out (optional)") : text("project", "Project ID", { required: true })}</>}
       {kind === "web" && (old ? <p className="none">To scan another address, add it as its own web application.</p> : text("url", "Address", { required: true, placeholder: "https://shop.example.com" }))}
       {found && <Notice tone={found.unreachable.length ? "warn" : "good"}>It works. {count(found.accounts.length, units[0])} found: {found.accounts.slice(0, 6).map((a) => a.name).join(", ")}{found.accounts.length > 6 && " and more"}.{found.unreachable.length > 0 && <> The role is missing in {found.unreachable.slice(0, 8).join(", ")}. Those accounts are left out until it exists.</>}</Notice>}
+      {found && kind === "gcp" && c.whole && !found.organisations?.length && <Notice tone="warn">The settings of the organisation itself are left out. To include them, give the service account the role Organization Viewer on the organisation.</Notice>}
+      {found && c.whole && every.length > 1 && <fieldset className="choose"><legend>Scan {every.filter((a) => !out.includes(a.id)).length} of {every.length} {units[1]}</legend>
+        <div className="checks">{every.map((a) => <label key={a.id} className="check"><input type="checkbox" checked={!out.includes(a.id)} onChange={() => flip(a.id)} /><span>{a.name}{a.name !== a.id && <small>{a.id}</small>}</span></label>)}</div>
+        <p className="help">{units[1][0].toUpperCase() + units[1].slice(1)} that join later are scanned too. Each one counts towards your plan.</p></fieldset>}
       {error && <Notice>{error}</Notice>}
       <div className="actions"><Button type="submit" kind="main" busy={busy === "save"} disabled={!!busy}>{old ? "Save" : kind === "web" ? "Add and prove ownership" : "Connect and scan"}</Button>{kind !== "web" && !old && <Button busy={busy === "test"} disabled={!!busy} onClick={() => act("test")}>Test</Button>}</div>
     </form>
@@ -131,21 +139,65 @@ const Secret = ({ text }: { text: string }) => <div className="secret"><code>{te
 
 function Steps({ kind, c, help }: { kind: Kind; c: Record<string, any>; help: Help }) {
   if (kind === "web") return <section className="panel fix"><h2>What happens next</h2><ol><li>You prove that the site is yours, with a DNS record or a small file. Nothing is scanned before that.</li><li>The scan opens up to 25 pages and makes at most 220 requests, one after another.</li><li>It tries harmless test values in search fields and links. It does not send forms that change something, does not sign in, and does not guess passwords.</li></ol><p>Tell your hosting company first if your contract asks for it.</p></section>;
-  if (kind === "azure") return <section className="panel fix"><h2>What to set up in Azure</h2><ol>
-    <li>In the Entra admin center, open App registrations and create a new registration. Copy its two IDs.</li><li>Under Certificates and secrets, create a client secret and copy its value.</li>
-    <li>Under API permissions, add the Microsoft Graph application permissions <code>Directory.Read.All</code> and <code>Policy.Read.All</code>, and grant admin consent.</li>
-    <li>Open the subscription, or the root management group for all of them, then Access control (IAM). Give the registration the <b>Reader</b> role.</li></ol><p>None of these can change anything in Azure.</p></section>;
-  if (kind === "gcp") return <section className="panel fix"><h2>What to set up in Google Cloud</h2><ol>
-    <li>Create a service account, for example <code>security-scan</code>.</li><li>Give it the roles <b>Viewer</b> and <b>Security Reviewer</b>, on one project or on the whole organisation.</li><li>Create a JSON key for it.</li>
-    <li>In the project of the service account, turn on the APIs that are to be asked:<Secret text="gcloud services enable cloudresourcemanager.googleapis.com compute.googleapis.com iam.googleapis.com storage.googleapis.com bigquery.googleapis.com container.googleapis.com sqladmin.googleapis.com logging.googleapis.com" /></li></ol><p>None of these roles can change anything.</p></section>;
-  if (c.auth === "server") return <section className="panel fix"><h2>What to set up in AWS</h2><ol><li>Attach a role with the AWS policy <code>SecurityAudit</code> to the server that this service runs on.</li>{c.whole && <li>Create the role from the <a href="/internal/aws-role.yaml">template</a> in every other account, and allow this server's role <code>sts:AssumeRole</code> on it.</li>}</ol>{help.aws ? <p>The server works as <code>{help.aws.arn}</code>.</p> : <Notice tone="warn">This server has no AWS role yet.</Notice>}</section>;
+  if (kind === "azure") return <AzureSteps whole={c.whole} subscription={c.subscription} />;
+  if (kind === "gcp") return <GoogleSteps whole={c.whole} project={c.project} />;
+  return <AwsSteps c={c} help={help} />;
+}
+
+const Command = ({ text }: { text: string }) => <div className="command"><code>{text}</code><Copy text={text} label="" /></div>;
+/** What somebody typed, if it can go into a command as it is. */
+const safe = (v: string | undefined, or: string) => (v && /^[\w.-]+$/.test(v.trim()) ? v.trim() : or);
+
+function AwsSteps({ c, help }: { c: Record<string, any>; help: Help }) {
+  const file = `/internal/aws-role.yaml${c.whole ? "?whole=true" : ""}`;
   return <section className="panel fix"><h2>What to set up in AWS</h2>
     {c.auth === "role" && !help.aws && <Notice tone="warn">{help.own ? "This server has no AWS role yet, so it cannot use roles in other accounts. Attach one to the server, or use an access key." : "Roles are not available at the moment. Use an access key, or write to us."}</Notice>}
-    <ol>{c.auth === "role" ? <><li>Download the <a href="/internal/aws-role.yaml">CloudFormation template</a>. It creates a role that can only read settings.</li>
-      <li>In {c.whole ? "the management account" : "the account"}, open CloudFormation, choose Create stack, upload the template, and create it.</li>
-      {c.whole && <li>For all other accounts, open StackSets in the management account. Create a stack set from the same template with service-managed permissions, for the whole organisation, in one region only. Turn on automatic deployment, so that new accounts are covered too.</li>}
-      <li>Come back and enter the account ID.</li></> : <><li>Create a user in IAM without console access, and attach the AWS policy <code>SecurityAudit</code>.</li><li>Create an access key for it.</li>{c.whole && <li>Create the role from the <a href="/internal/aws-role.yaml">template</a> in every other account, with this user as the trusted principal, and allow the user <code>sts:AssumeRole</code> on it.</li>}</>}</ol>
-    <h3>For your records</h3><dl className="facts"><div><dt>External ID of your organisation</dt><dd><Secret text={help.external_id} /></dd></div>{help.aws && <div><dt>The role may be used by</dt><dd><Secret text={help.aws.arn} /></dd></div>}</dl></section>;
+    {c.auth === "server" && (help.aws ? <p>The server works as <code>{help.aws.arn}</code>.</p> : <Notice tone="warn">This server has no AWS role yet.</Notice>)}
+    <ol>
+      {c.auth === "server" && <li>Attach a role with the AWS policy <code>SecurityAudit</code> to the server that this service runs on.</li>}
+      {c.auth === "keys" && <><li>Create a user in IAM without console access{c.whole && ", in the management account"}, and attach the AWS policy <code>SecurityAudit</code>.</li><li>Create an access key for it.</li></>}
+      {c.whole ? <>
+        <li>Download the <a href={file}>template for the whole organisation</a>. It creates a role that can only read settings, in the management account and in every other account.</li>
+        <li>Sign in to the <b>management account</b> as an administrator, open CloudShell, and upload the file with Actions, Upload file.</li>
+        <li>Run this. The first line lets CloudFormation work in all accounts, and the second creates the roles.{c.auth === "keys" && <> Replace <code>USER_ARN</code> with the address of the user.</>}<Command text={`aws cloudformation activate-organizations-access\naws cloudformation deploy --stack-name compliance-and-security --template-file scan-organisation.yaml --capabilities CAPABILITY_NAMED_IAM --parameter-overrides OrganizationRoot=$(aws organizations list-roots --query 'Roots[0].Id' --output text)${c.auth === "keys" ? " TrustedPrincipal=USER_ARN" : ""}`} /></li>
+        {c.auth !== "role" && <li>Allow {c.auth === "keys" ? "the user" : "this server's role"} the action <code>sts:AssumeRole</code> on <code>arn:aws:iam::*:role/{help.role}</code>.</li>}
+        <li>{c.auth === "role" ? "Enter the ID of the management account and press Test." : "Press Test."} You see every account, and can leave some out.</li></>
+        : c.auth === "role" && <><li>Download the <a href={file}>CloudFormation template</a>. It creates a role that can only read settings.</li>
+          <li>In the account, open CloudFormation, choose Create stack, upload the template, and create it.</li><li>Come back and enter the account ID.</li></>}</ol>
+    {c.whole && <><h3>Good to know</h3><p>Accounts that join the organisation later get the role by themselves, and the next scan includes them. To cover only a part, use the ID of an organisational unit instead of the root, and leave out the other accounts here. Your organisation needs all features of AWS Organizations turned on.</p></>}
+    {c.auth !== "server" && <><h3>For your records</h3><dl className="facts"><div><dt>External ID of your organisation</dt><dd><Secret text={help.external_id} /></dd></div>{c.auth === "role" && help.aws && <div><dt>The role may be used by</dt><dd><Secret text={help.aws.arn} /></dd></div>}</dl></>}</section>;
+}
+
+function AzureSteps({ whole, subscription }: { whole: boolean; subscription: string }) {
+  const [group, setGroup] = useState("");
+  const at = whole ? "/providers/Microsoft.Management/managementGroups/$GROUP" : `/subscriptions/${safe(subscription, "SUBSCRIPTION_ID")}`;
+  return <section className="panel fix"><h2>What to set up in Azure</h2>
+    {whole && <Field label="Management group ID (optional)" help="Leave empty for every subscription in the directory.">{(id) => <Input id={id} value={group} onChange={(e) => setGroup(e.target.value)} />}</Field>}
+    <ol>
+      {whole && !group && <li>You need to be Global Administrator. In the Azure portal, open Microsoft Entra ID, then Properties, set <b>Access management for Azure resources</b> to Yes, save, and sign in again. This lets you give access to all subscriptions.</li>}
+      <li>Open Cloud Shell with Bash at the top of the portal and run this. It creates an app registration that can only read.
+        <Command text={`${whole ? `GROUP=${safe(group, "$(az account show --query tenantId -o tsv)")}\n` : ""}MADE=$(az ad sp create-for-rbac --name compliance-and-security --role Reader --scopes ${at})\nAPP=$(echo "$MADE" | jq -r .appId)\naz ad app permission add --id $APP --api 00000003-0000-0000-c000-000000000000 --api-permissions 7ab1d382-f21e-4acd-a863-ba3e13f7da61=Role 246dd0d5-5bd0-4def-940b-0421030a5b68=Role\nsleep 30; az ad app permission admin-consent --id $APP\necho "$MADE"`} /></li>
+      <li>It prints three values to enter here: <code>tenant</code> is the directory ID, <code>appId</code> the application ID, and <code>password</code> the client secret.</li>
+      <li>In Microsoft Entra ID, open App registrations, then <code>compliance-and-security</code> and API permissions. If <code>Directory.Read.All</code> and <code>Policy.Read.All</code> are not granted yet, press Grant admin consent.</li>
+      {whole && !group && <li>Set Access management for Azure resources back to No.</li>}</ol>
+    <h3>Good to know</h3><p>{whole && "New subscriptions are included in the next scan by themselves. "}The secret ends after one year. Create a new one before that, and enter it under Edit.</p></section>;
+}
+
+const APIS = "cloudresourcemanager compute iam storage bigquery container sqladmin logging orgpolicy".split(" ").map((a) => `${a}.googleapis.com`).join(" ");
+function GoogleSteps({ whole, project }: { whole: boolean; project: string }) {
+  const [org, setOrg] = useState("");
+  const roles = ["roles/viewer", "roles/iam.securityReviewer", ...(whole ? ["roles/resourcemanager.organizationViewer"] : [])].join(" ");
+  const target = whole ? `organizations add-iam-policy-binding ${safe(org, "ORGANISATION_ID")}` : `projects add-iam-policy-binding ${safe(project, "PROJECT_ID")}`;
+  return <section className="panel fix"><h2>What to set up in Google Cloud</h2>
+    <ol>
+      <li>Open Cloud Shell in {whole ? "a project where the service account can live" : "the project"}.{whole && " You need to be Organization Administrator."}</li>
+      {whole && <li>Find the ID of your organisation, a long number, and enter it here.<Command text="gcloud organizations list" /><Input aria-label="Organisation ID" inputMode="numeric" placeholder="123456789012" value={org} onChange={(e) => setOrg(e.target.value)} /></li>}
+      <li>Run this. It creates a service account that can only read, and a key for it.
+        <Command text={`HOME_PROJECT=$(gcloud config get-value project)\nSCAN=security-scan@$HOME_PROJECT.iam.gserviceaccount.com\ngcloud services enable ${APIS}\ngcloud iam service-accounts create security-scan\nsleep 10\nfor ROLE in ${roles}; do gcloud ${target} --member=serviceAccount:$SCAN --role=$ROLE --condition=None > /dev/null; done\ngcloud iam service-accounts keys create security-scan.json --iam-account=$SCAN\ncat security-scan.json`} /></li>
+      <li>Paste what it prints, from the first to the last brace, and press Test.</li><li>Delete the file.<Command text="rm security-scan.json" /></li></ol>
+    <h3>If Google refuses to create the key</h3><p>Newer organisations do not allow key files. An Organization Policy Administrator can make an exception for this one project. Run this, wait two minutes, and run the last two lines of the step above again.</p>
+    <Command text={`for RULE in iam.disableServiceAccountKeyCreation iam.managed.disableServiceAccountKeyCreation; do\n  printf 'name: projects/%s/policies/%s\\nspec:\\n  rules:\\n  - enforce: false\\n' $HOME_PROJECT $RULE > exception.yaml\n  gcloud org-policies set-policy exception.yaml\ndone`} />
+    {whole && <><h3>Good to know</h3><p>New projects are included in the next scan by themselves. Projects that Google makes for Apps Script are left out.</p></>}</section>;
 }
 
 // ---- one platform --------------------------------------------------------------------------
@@ -172,10 +224,11 @@ export function PlatformPage({ id }: { id: number }) {
       {p.summary && <section className="panel head"><div className="score"><span>Security score</span><b>{p.summary.score ?? "–"}<small> of 100</small></b><span>{p.summary.passed} of {p.summary.passed + p.summary.failed} checks are fine</span></div>
         <div className="levels">{LEVELS.map((l) => <Link key={l} to={`/findings?target=${id}&level=${l}`}><Sev level={l} /><b>{num(p.summary!.levels[l])}</b></Link>)}</div></section>}
       {p.summary && <div className="actions"><Link to={`/findings?target=${id}`} className="btn">Findings</Link><Link to={`/?target=${id}`} className="btn">Overview of this platform</Link></div>}
+      {p.size > 1 && p.summary && <Accounts p={p} />}
       <section className="panel"><h2>Details</h2><dl className="facts across">
         {p.kind === "aws" && <div><dt>Access</dt><dd>{p.config.auth === "role" ? `Role ${p.config.role} in ${p.config.account_id}` : p.config.auth === "keys" ? "Access key" : "The role of this server"}<span>{p.config.whole ? "The whole organisation" : "One account"}{p.config.regions ? `, only ${p.config.regions}` : ", all regions"}{p.config.leave_out && `, without ${p.config.leave_out}`}</span></dd></div>}
         {p.kind === "azure" && <div><dt>Directory</dt><dd>{p.config.tenant}<span>{p.config.whole ? "All subscriptions" : p.config.subscription}</span></dd></div>}
-        {p.kind === "gcp" && <div><dt>Service account</dt><dd>{p.config.email}<span>{p.config.whole ? "All projects" : p.config.project}</span></dd></div>}
+        {p.kind === "gcp" && <div><dt>Service account</dt><dd>{p.config.email}<span>{p.config.whole ? "The whole organisation" : p.config.project}</span></dd></div>}
         {p.kind === "server" && <div><dt>System</dt><dd>{p.config.system}<span>Kernel {p.config.kernel}. Reports every night, unless the script was started with --once.</span></dd></div>}
         {p.kind === "web" && <div><dt>Address</dt><dd>{p.config.url}{p.proven && <span>Ownership proven on {day(p.proven)}</span>}</dd></div>}
         {p.kind !== "server" && <div><dt>Schedule</dt><dd>{p.schedule.every ? `Every ${p.schedule.every === "week" ? DAYS[p.schedule.day ?? 0][1] : "day"} at ${p.schedule.hour}:00` : "Only when you start it"}{p.next_run && <span>Next on {when(p.next_run)}</span>}</dd></div>}
@@ -184,6 +237,19 @@ export function PlatformPage({ id }: { id: number }) {
       {ask === "edit" && p.kind !== "server" && <Edit p={p} onClose={() => setAsk("")} onDone={() => { setAsk(""); toast("Saved"); reload(); }} />}
       {ask === "delete" && <Confirm title={`Remove ${p.name}?`} action="Remove" onClose={() => setAsk("")} onYes={async () => { await del(`/platforms/${id}`); toast("Removed"); go("/platforms"); }}><p>Its findings and the history of its scans are deleted. {p.kind === "server" ? "Run the script with --remove on the server too, or it comes back tonight." : p.kind === "web" ? "" : "Afterwards you can delete the role or key that you created for this."}</p></Confirm>}
     </Page>
+  );
+}
+
+function Accounts({ p }: { p: Platform }) {
+  const { data } = useData(() => get<(Summary & Account)[]>(`/platforms/${p.id}/accounts`), [p.id, p.last?.done, p.last?.status]);
+  const [all, setAll] = useState(false);
+  if (!data) return null;
+  const unit = p.kind === "azure" ? "Subscriptions" : p.kind === "gcp" ? "Projects" : "Accounts";
+  return (
+    <section className="panel"><h2>{unit}</h2>
+      <div className="scroll"><table className="list tight"><thead><tr><th>Name</th><th className="num">Score</th><th className="num">Critical</th><th className="num">High</th><th className="num">Medium</th><th className="num">Low</th></tr></thead>
+        <tbody>{(all ? data : data.slice(0, 15)).map((a) => <tr key={a.id}><td className="wrap"><Link to={`/findings?target=${p.id}&account=${encodeURIComponent(a.id)}`} className="strong">{a.name}</Link>{a.id.startsWith("organizations/") ? <div className="small">Settings of the organisation itself</div> : a.id !== a.name && <div className="small">{a.id}</div>}</td><td className="num">{a.score ?? "–"}</td>{LEVELS.map((l) => <td key={l} className="num">{num(a.levels[l])}</td>)}</tr>)}</tbody></table></div>
+      {data.length > 15 && !all && <Button onClick={() => setAll(true)}>Show all {data.length}</Button>}</section>
   );
 }
 

@@ -70,6 +70,16 @@ def app_registrations(p):
     yield bad("tenant", "Every user can register applications.", "Entra ID") if (p.graph("policies/authorizationPolicy").get("defaultUserRolePermissions") or {}).get("allowedToCreateApps") else good("tenant")
 
 
+@check("root-access", "Nobody holds power over the whole directory", "high", ID, scope="organization",
+       why="User Access Administrator or Owner at the very top lets somebody take over every subscription. It often stays on after it was needed for a moment.",
+       fix=["Ask the people in question to sign in, open Microsoft Entra ID, then Properties, and set Access management for Azure resources to No.", "For anybody else, remove the role assignment at the scope / with the command line."],
+       link="role-based-access-control/elevate-access-global-admin")
+def root_access(p):
+    hit = {props(a)["principalId"] for a in p.list("Microsoft.Authorization/roleAssignments", "2022-04-01", "&$filter=atScope()")
+           if props(a).get("scope") == "/" and props(a)["roleDefinitionId"].endswith(("18d7d88d-d35e-4fb5-a5c3-7773c20a72d9", "8e3af657-a8ff-443c-a75c-2fe8c4bcb635"))}
+    yield bad("tenant", f"{len(hit)} {'account holds' if len(hit) == 1 else 'accounts hold'} it: {', '.join(sorted(hit)[:4])}.", "Azure directory") if hit else good("tenant")
+
+
 @check("owners", "A subscription has no more than three owners", "medium", ID,
        why="An owner can read all data, delete everything and give others access.",
        fix=["Open the subscription, then Access control (IAM) and Role assignments.", "Give people Contributor, or a role for the one service they work with."], link="role-based-access-control/best-practices")

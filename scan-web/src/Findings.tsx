@@ -3,7 +3,7 @@ import { ago, type CheckFull, type CheckRow, count, day, get, type Kind, KINDS, 
 import { Button, Copy, Dialog, Empty, Field, Input, Link, Loading, Notice, Page, Segmented, Select, useCan, useData, useParam, useToast } from "./ui";
 
 export const Sev = ({ level }: { level: Level }) => <span className={"sev " + level}>{level[0].toUpperCase() + level.slice(1)}</span>;
-const q = (target: string) => (target ? `?target=${target}` : "");
+const q = (target: string, account = "") => (target ? `?target=${target}${account ? `&account=${encodeURIComponent(account)}` : ""}` : "");
 
 export function TargetPicker({ list, value, onChange }: { list: Platforms; value: string; onChange: (v: string) => void }) {
   return <Select aria-label="Platform" value={value} options={[["", "All platforms"], ...list.platforms.map((p): [string, string] => [String(p.id), p.name])]} onChange={(e) => onChange(e.target.value)} />;
@@ -34,7 +34,7 @@ export function Overview() {
             {o.first.length ? <ul className="fixes">{o.first.map((c) => <li key={c.id}><Link to={`/findings/${c.id}${q(target)}`}><Sev level={c.severity} /><strong>{c.title}</strong><span>{num(c.open)} open</span></Link></li>)}</ul> : <p className="none">Nothing is open. Well done.</p>}
             {o.failed > o.first.length && <Link to={"/findings" + q(target)}>All findings</Link>}</section>
           <section className="panel"><h2>Where it is</h2>
-            {o.worst.length ? <table className="list tight"><thead><tr><th>Account, server or site</th><th className="num">Critical</th><th className="num">High</th><th className="num">All open</th></tr></thead><tbody>{o.worst.map((w) => <tr key={w.target_id + w.account}><td className="wrap"><Link to={`/platforms/${w.target_id}`} className="strong">{w.account_name}</Link>{w.account !== w.account_name && /^\d{12}$|^[0-9a-f-]{36}$/.test(w.account) && <div className="small">{w.account}</div>}</td><td className="num">{num(w.critical)}</td><td className="num">{num(w.high)}</td><td className="num">{num(w.n)}</td></tr>)}</tbody></table> : <p className="none">Nothing is open.</p>}</section>
+            {o.worst.length ? <table className="list tight"><thead><tr><th>Account, server or site</th><th className="num">Critical</th><th className="num">High</th><th className="num">All open</th></tr></thead><tbody>{o.worst.map((w) => <tr key={w.target_id + w.account}><td className="wrap"><Link to={`/findings${q(String(w.target_id), w.account)}`} className="strong">{w.account_name}</Link>{w.account !== w.account_name && /^\d{12}$|^[0-9a-f-]{36}$/.test(w.account) && <div className="small">{w.account}</div>}</td><td className="num">{num(w.critical)}</td><td className="num">{num(w.high)}</td><td className="num">{num(w.n)}</td></tr>)}</tbody></table> : <p className="none">Nothing is open.</p>}</section>
         </div>
         <div className="form">
           <section className="panel"><h2>Areas</h2><ul className="areas">{o.areas.map((a) => <li key={a.area}><div>{a.area}<span>{a.good} of {a.all} fine</span></div><div className="bar" role="meter" aria-label={a.area} aria-valuemin={0} aria-valuemax={a.all} aria-valuenow={a.good}><i style={{ width: `${(100 * a.good) / a.all}%` }} /></div></li>)}</ul></section>
@@ -60,13 +60,14 @@ function History({ rows }: { rows: Data["history"] }) {
 // ---- all checks -------------------------------------------------------------------
 export function Findings() {
   const [target, setTarget] = useParam("target");
+  const [account, setAccount] = useParam("account");
   const [level, setLevel] = useParam("level");
   const [kind, setKind] = useParam("kind");
   const [show, setShow] = useParam("show");
   const [text, setText] = useState("");
-  const { data, error } = useData(() => Promise.all([get<CheckRow[]>("/checks" + q(target)), get<Platforms>("/platforms")]), [target]);
+  const { data, error } = useData(() => Promise.all([get<CheckRow[]>("/checks" + q(target, account)), get<Platforms>("/platforms"), target ? get<{ id: string; name: string }[]>(`/platforms/${target}/accounts`) : []]), [target, account]);
   if (!data) return <Page title="Findings">{error ? <Notice>{error}</Notice> : <Loading />}</Page>;
-  const [all, list] = data;
+  const [all, list, accounts] = data;
   const state = (c: CheckRow) => (c.open ? "" : c.looked ? "fine" : c.errors ? "unknown" : "none");
   const rows = all.filter((c) => (show === "fine" ? state(c) === "fine" : show === "unknown" ? c.errors > 0 : show === "none" ? state(c) === "none" : c.open > 0) && (!level || c.severity === level) && (!kind || c.provider === kind) && (c.title + c.area + (c.example ?? "")).toLowerCase().includes(text.toLowerCase()));
   const kinds = [...new Set(all.map((c) => c.provider))];
@@ -75,14 +76,15 @@ export function Findings() {
       <div className="filters">
         <Segmented label="What to show" value={show} options={[["", `Open ${all.filter((c) => c.open).length}`], ["fine", `Fine ${all.filter((c) => state(c) === "fine").length}`], ["unknown", `Could not check ${all.filter((c) => c.errors).length}`], ["none", "Nothing to check"]]} onChange={setShow} /></div>
       <div className="filters">
-        <TargetPicker list={list} value={target} onChange={setTarget} />
+        <TargetPicker list={list} value={target} onChange={(v) => { setAccount(""); setTarget(v); }} />
+        {accounts.length > 1 && <Select aria-label="Account" value={account} options={[["", "All accounts"], ...accounts.map((a): [string, string] => [a.id, a.name])]} onChange={(e) => setAccount(e.target.value)} />}
         {kinds.length > 1 && <Select aria-label="Kind of platform" value={kind} options={[["", "All kinds"], ...kinds.map((k): [string, string] => [k, KINDS[k as Kind]])]} onChange={(e) => setKind(e.target.value)} />}
         <Select aria-label="Severity" value={level} options={[["", "All severities"], ...LEVELS.map((l): [string, string] => [l, l[0].toUpperCase() + l.slice(1)])]} onChange={(e) => setLevel(e.target.value)} />
         <Input type="search" aria-label="Search" placeholder="Search" value={text} onChange={(e) => setText(e.target.value)} />
       </div>
       {rows.length === 0 ? <p className="none">{all.length ? "Nothing fits this choice." : "Nothing has been scanned yet."}</p> :
         <div className="scroll"><table className="list"><thead><tr><th>Severity</th><th>What should be true</th><th>Area</th><th className="num">Open</th><th className="num">Accepted</th><th className="num">Fine</th></tr></thead>
-          <tbody>{rows.map((c) => <tr key={c.id}><td><Sev level={c.severity} /></td><td className="title"><Link to={`/findings/${c.id}${q(target)}`} className="strong">{c.title}</Link>{c.open > 0 && <div className="small">{c.open === 1 ? c.example : `${c.example} and ${num(c.open - 1)} more`}</div>}{c.errors > 0 && <div className="hint">Could not be checked in {count(c.errors, "place")}</div>}</td><td className="wrap">{c.area}<div className="small">{KINDS[c.provider]}</div></td><td className="num">{num(c.open)}</td><td className="num">{num(c.accepted)}</td><td className="num">{num(c.passed)}</td></tr>)}</tbody></table></div>}
+          <tbody>{rows.map((c) => <tr key={c.id}><td><Sev level={c.severity} /></td><td className="title"><Link to={`/findings/${c.id}${q(target, account)}`} className="strong">{c.title}</Link>{c.open > 0 && <div className="small">{c.open === 1 ? c.example : `${c.example} and ${num(c.open - 1)} more`}</div>}{c.errors > 0 && <div className="hint">Could not be checked in {count(c.errors, "place")}</div>}</td><td className="wrap">{c.area}<div className="small">{KINDS[c.provider]}</div></td><td className="num">{num(c.open)}</td><td className="num">{num(c.accepted)}</td><td className="num">{num(c.passed)}</td></tr>)}</tbody></table></div>}
     </Page>
   );
 }
@@ -92,7 +94,8 @@ export function CheckPage({ id }: { id: string }) {
   const [target] = useParam("target");
   const [show, setShow] = useState<"open" | "accepted" | "fixed">("open");
   const [at, setAt] = useState(0);
-  const { data: c, error, reload } = useData(() => get<CheckFull>(`/checks/${id}?show=${show}&offset=${at}${target ? `&target=${target}` : ""}`), [id, show, at, target]);
+  const [account, setAccount] = useParam("account");
+  const { data: c, error, reload } = useData(() => get<CheckFull>(`/checks/${id}?show=${show}&offset=${at}${target ? q(target, account).replace("?", "&") : ""}`), [id, show, at, target, account]);
   const [picked, setPicked] = useState<number[]>([]);
   const [asking, setAsking] = useState(false);
   const can = useCan(), toast = useToast();
@@ -100,10 +103,11 @@ export function CheckPage({ id }: { id: string }) {
   const flip = (n: number) => setPicked((p) => (p.includes(n) ? p.filter((x) => x !== n) : [...p, n]));
   const reopen = async () => { try { await post("/findings/reopen", { ids: picked }); toast("Opened again"); setPicked([]); reload(); } catch (e) { toast((e as Error).message, true); } };
   return (
-    <Page title={c.title} sub={<span className="row">{c.counts.open ? <span className="status bad">Not met</span> : <span className="status good">Nothing open</span>}<Sev level={c.severity} />{KINDS[c.provider]}, {c.area.toLowerCase()}</span>} actions={<Link to={"/findings" + q(target)} className="btn">All findings</Link>}>
+    <Page title={c.title} sub={<span className="row">{c.counts.open ? <span className="status bad">Not met</span> : <span className="status good">Nothing open</span>}<Sev level={c.severity} />{KINDS[c.provider]}, {c.area.toLowerCase()}</span>} actions={<Link to={"/findings" + q(target, account)} className="btn">All findings</Link>}>
       <div className="two">
         <div className="form">
           <div className="filters"><Segmented label="State" value={show} options={[["open", `Open ${c.counts.open}`], ["accepted", `Accepted ${c.counts.accepted}`], ["fixed", `Fixed ${c.counts.fixed}`]]} onChange={(v) => { setShow(v); setPicked([]); setAt(0); }} /></div>
+          {account && <p className="none">Only {c.findings[0]?.account_name ?? c.errors[0]?.account_name ?? account}. <button type="button" className="linkish" onClick={() => { setAccount(""); setAt(0); }}>Show all accounts</button></p>}
           {c.errors.length > 0 && <Notice tone="warn">Could not be checked in {count(c.errors.length, "place")}, so there may be more. {[...new Set(c.errors.map((e) => e.error))].slice(0, 3).map((e) => <div key={e}>{e} <span className="small">({c.errors.filter((x) => x.error === e).slice(0, 4).map((x) => `${x.account_name} ${x.region}`).join(", ")})</span></div>)}</Notice>}
           {can && show !== "fixed" && c.findings.length > 0 && <div className="picked"><label className="check"><input type="checkbox" checked={picked.length === c.findings.length} onChange={(e) => setPicked(e.target.checked ? c.findings.map((f) => f.id) : [])} />{picked.length ? `${picked.length} chosen` : "Choose all"}</label>
             {picked.length > 0 && (show === "open" ? <Button onClick={() => setAsking(true)}>Accept the risk</Button> : <Button onClick={reopen}>Open again</Button>)}</div>}

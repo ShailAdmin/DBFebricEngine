@@ -78,6 +78,12 @@ def test_servers_and_findings(desk):
     c = ann.get("/internal/checks/srv-ssh-root").json()
     assert c["fix"] and c["cis"] == [] and c["findings"][0]["account_name"] == "web-1"
     before = ann.get("/internal/overview").json()["score"]
+    tid = p["platforms"][0]["id"]
+    row = ann.get(f"/internal/platforms/{tid}/accounts").json()[0]
+    assert row["score"] == before and row["levels"] == ann.get("/internal/overview").json()["levels"]
+    assert ann.get(f"/internal/checks?target={tid}&account={row['id']}").json() == ann.get(f"/internal/checks?target={tid}").json()
+    assert ann.get(f"/internal/checks?target={tid}&account=other").json() == []
+    assert ann.get(f"/internal/checks/srv-ssh-root?target={tid}&account=other").json()["findings"] == []
     fid = c["findings"][0]["id"]
     assert ann.post("/internal/findings/accept", json={"ids": [fid], "why": "test server", "days": 30}).json()["done"] == 1
     assert ann.get("/internal/overview").json()["score"] > before
@@ -105,7 +111,7 @@ def test_customers_do_not_see_each_other(desk):
         assert "web-1" not in "".join(who.get(u).text for u in CUSTOMER_ROUTES)
         assert who.get("/internal/checks/srv-ssh-root").json()["findings"] == []
         for method, url, body in (("GET", f"/internal/overview?target={tid}", None), ("GET", f"/internal/checks?target={tid}", None), ("GET", f"/internal/checks/srv-ssh-root?target={tid}", None), ("GET", f"/internal/report.csv?target={tid}", None),
-                                  ("GET", f"/internal/report.html?target={tid}", None), ("DELETE", f"/internal/platforms/{tid}", None), ("POST", f"/internal/platforms/{tid}/scan", {}), ("POST", f"/internal/platforms/{tid}/prove", {}),
+                                  ("GET", f"/internal/report.html?target={tid}", None), ("GET", f"/internal/platforms/{tid}/accounts", None), ("DELETE", f"/internal/platforms/{tid}", None), ("POST", f"/internal/platforms/{tid}/scan", {}), ("POST", f"/internal/platforms/{tid}/prove", {}),
                                   ("PUT", f"/internal/platforms/{tid}/schedule", {}), ("PUT", f"/internal/platforms/{tid}", {"kind": "web", "name": "x", "config": {}}), ("POST", f"/internal/scans/{sid}/cancel", {}), ("PUT", f"/internal/users/{uid}", {"reset": True}), ("DELETE", f"/internal/users/{uid}", None),
                                   ("POST", "/internal/findings/accept", {"ids": [fid], "why": "not mine"}), ("POST", "/internal/findings/reopen", {"ids": [fid]})):
             r = who.request(method, url, **({"json": body} if body is not None else {}))

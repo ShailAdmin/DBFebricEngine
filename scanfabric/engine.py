@@ -142,7 +142,7 @@ class Engine:
             room = plans.room(store, org, LIMIT[target["kind"]], target["id"])
             found = providers.module(target["kind"]).places({**json.loads(target["config"]), "token": target["token"]}, store.unseal(target["secrets"]), org["external_id"], org["plan"] == plans.OWN, room)
             store.run("UPDATE scans SET total=? WHERE id=?", len(found), sid)
-            store.run("UPDATE targets SET size=? WHERE id=?", max(1, len(found)), target["id"])
+            store.run("UPDATE targets SET size=? WHERE id=?", max(1, sum(not a.startswith("organizations/") for a, _, _ in found)), target["id"])
             with ThreadPoolExecutor(self.threads, f"scan-{sid}") as pool:
                 for account, name, enter in found:
                     self._check(sid)
@@ -225,16 +225,18 @@ class Engine:
             self.store.run("DELETE FROM scans WHERE id=?", old["id"])
 
 
-def narrowed(org: int, target: int | None) -> tuple[str, dict]:
+def narrowed(org: int, target: int | None, account: str = "") -> tuple[str, dict]:
     where, args = "org_id=:org", {"org": org, "now": time.time()}
     if target:
         where, args["target"] = where + " AND target_id=:target", target
+    if account:
+        where, args["account"] = where + " AND account=:account", account
     return where, args
 
 
-def summary(store: Store, org: int, target: int | None = None) -> dict:
+def summary(store: Store, org: int, target: int | None = None, account: str = "") -> dict:
     """Where somebody stands. Accepted findings count as fine."""
-    where, args = narrowed(org, target)
+    where, args = narrowed(org, target, account)
     with store.lock:
         levels = {r[0]: r[1] for r in store.db.execute(f"SELECT severity, count(*) FROM findings WHERE {where} AND {OPEN} GROUP BY severity", args)}
         wrong = {r[0]: r[1] for r in store.db.execute(f"SELECT check_id, count(*) FROM findings WHERE {where} AND {OPEN} GROUP BY check_id", args)}

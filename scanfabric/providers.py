@@ -45,6 +45,12 @@ class Place:
             self._kept.clear()
 
 
+def kept(every: list[dict], config: dict) -> tuple[list[dict], list[dict]]:
+    """(accounts to scan, accounts to leave out)"""
+    leave = set(filter(None, config["leave_out"].split(", ")))
+    return [a for a in every if a["id"] not in leave], [a for a in every if a["id"] in leave]
+
+
 def module(kind: str):
     from . import aws, azure, gcp, server, web
     return {"aws": aws, "azure": azure, "gcp": gcp, "server": server, "web": web}[kind]
