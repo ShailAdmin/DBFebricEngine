@@ -1,6 +1,6 @@
 import { type FormEvent, useEffect, useState } from "react";
 import { ago, type Column, type Connection, del, type Engine, get, post, put, type SchemaInfo, type Table } from "../api";
-import { Button, Confirm, Dialog, Empty, Field, go, Input, Link, Loading, Notice, Page, Select, useCan, useData, useToast } from "../ui";
+import { Button, Confirm, Dialog, Empty, Field, go, Input, Link, Loading, Notice, Page, Select, useCan, useData, useOrg, useToast } from "../ui";
 
 export function Databases() {
   const { data, error, reload } = useData(() => get<Connection[]>("/connections"), []);
@@ -66,6 +66,7 @@ function ConnectionDialog({ saved, onClose, onSaved }: { saved: Connection | nul
   const [config, setConfig] = useState<Record<string, any>>(saved?.config ?? {});
   const [find, setFind] = useState("");
   const [advanced, setAdvanced] = useState(false);
+  const ip = useOrg()?.ip;
   const [busy, setBusy] = useState<"" | "test" | "save">("");
   const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null);
   const chosen = engines?.find((e) => e.id === engine);
@@ -127,6 +128,7 @@ function ConnectionDialog({ saved, onClose, onSaved }: { saved: Connection | nul
       <Button kind="main" type="submit" form="connection" busy={busy === "save"}>{saved ? "Save changes" : "Connect"}</Button>
     </>}>
       <form id="connection" className="grid" onSubmit={(e: FormEvent) => { e.preventDefault(); send("save"); }}>
+        {ip && <div className="wide"><Notice tone="info">Your database has to be reachable over the internet. In its firewall, allow connections from {ip}.</Notice></div>}
         {chosen.note && <div className="wide"><Notice tone="info">{chosen.note}</Notice></div>}
         <Field label="Name in this app" wide>{(id) => <Input id={id} autoFocus value={name} placeholder={chosen.label} maxLength={80} onChange={(e) => setName(e.target.value)} />}</Field>
         {show(basic)}

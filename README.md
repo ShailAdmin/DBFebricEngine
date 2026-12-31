@@ -205,6 +205,50 @@ Example payload template:
 { "status": "success", "count": "{{count}}", "data": "{{data}}" }
 ```
 
+## Sell it as a service
+
+The hosted service serves many customer organisations from one server. It runs next to the app for your own company, with its own users, data and port, and leaves that app as it is.
+
+Each organisation has its own folder with its own settings database and encryption key, and its own address, such as `https://app.example.com/o/meera-textiles`. Its APIs are at `/o/meera-textiles/api/...`.
+
+**Try it first.** Without a domain or a mail account:
+
+```bash
+sudo deploy/install.sh --saas --test
+```
+
+This opens port 8090 to everybody your firewall lets in, and anybody can sign up without confirming their email address. Use test data only. Under **Service settings** you can close sign-up or turn email confirmation on.
+
+**Set it up for customers.** Point a name such as `app.example.com` at the server, install nginx and certbot as described under [Turn on HTTPS](#turn-on-https), then:
+
+```bash
+sudo deploy/install.sh --saas --host 127.0.0.1               # prints the setup code
+sudo cp deploy/nginx-saas.conf /etc/nginx/conf.d/dbfabric-saas.conf   # then change the server name in it
+sudo certbot --nginx -d app.example.com
+```
+
+1. Open `https://app.example.com/operator` and create your operator account with the setup code.
+2. Under **Service settings**, enter the service's address, your contact details and a mail account. Sign-up and forgotten passwords need email, so send a test first.
+3. Check the prices and limits under **Plans**. The ones it starts with are proposals.
+4. Enter your website's address under **Service settings** if its contact form should reach your **Requests** page.
+
+**Plans and payment.** An operator adds customers, or they sign up at `/signup`. You choose whether anybody can sign up, whether you approve each one, or whether sign-up is closed. The app takes no payments itself: record each payment on the customer's page, and it extends the plan. Customers get an email before their plan ends. After the last day there are 7 more days, then migrations and APIs stop. Nothing is deleted.
+
+**Limits.** Users, databases, migrations, endpoints, live syncs, migrations at the same time, API calls and copied rows per month, and single sign-on. At a limit, more is refused with a message.
+
+**What customers can't reach.** Connections to private, loopback and cloud metadata addresses are refused by the app, and again by a firewall rule for the service's own system user when `nftables` is installed. Files on the server can't be used as databases. To allow an internal network, such as a mail server on this machine, set `DBFABRIC_ALLOW_NETWORKS` in `/etc/dbfabric-saas.env` and restart. Every customer can then reach it too.
+
+**What operators see.** Who the customers are, their plan and how much they use. Not their data, connections or users.
+
+**Look after it.** Everything is in `/var/lib/dbfabric-saas`. Copy that folder to another machine every day: the daily backups inside it are lost with the disk. `sudo deploy/install.sh` updates both the app and the service. To set a new password for an operator, or for somebody in an organisation:
+
+```bash
+cd /opt/dbfabric && sudo -u dbfabric-saas env $(sudo grep -v '^#' /etc/dbfabric-saas.env | xargs) venv/bin/python -m dbfabric reset-password NAME
+# add --org meera-textiles for somebody in that organisation
+```
+
+The service runs on one server. Before you take on paying customers, have the terms, privacy policy and prices checked, and ask somebody independent for a security test.
+
 ## Develop
 
 ```bash

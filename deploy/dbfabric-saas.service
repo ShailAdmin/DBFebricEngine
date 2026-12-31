@@ -1,0 +1,29 @@
+[Unit]
+Description=DB Fabric Engine, hosted service for many organisations
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=dbfabric-saas
+Group=dbfabric-saas
+WorkingDirectory=/opt/dbfabric
+EnvironmentFile=/etc/dbfabric-saas.env
+ExecStartPre=+/opt/dbfabric/firewall.sh
+ExecStart=/opt/dbfabric/venv/bin/python -m dbfabric serve
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=90
+LimitNOFILE=65536
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/dbfabric-saas
+InaccessiblePaths=-/var/lib/dbfabric -/etc/dbfabric.env
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

@@ -4,10 +4,14 @@ export class ApiError extends Error {
   }
 }
 
+/** In the hosted service each organisation lives under /o/name. On a server of your own this is empty. */
+export const BASE = location.pathname.match(/^\/o\/[^/]+/)?.[0] ?? "";
+export const server = { root: BASE + "/internal" };
+
 export async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   let r: Response;
   try {
-    r = await fetch("/internal" + path, {
+    r = await fetch(server.root + path, {
       method,
       headers: { "X-DBFabric": "1", ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
       body: body === undefined ? undefined : JSON.stringify(body),

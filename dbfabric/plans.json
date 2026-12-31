@@ -1,0 +1,10 @@
+[
+  {"id": "free", "name": "Free", "about": "Try it on a small database", "price_month": 0, "price_year": 0, "currency": "INR", "trial_days": 0,
+   "limits": {"users": 2, "databases": 2, "migrations": 1, "endpoints": 2, "api_calls": 1000, "rows": 10000, "syncs": 0, "jobs": 1, "sso": false}},
+  {"id": "starter", "name": "Starter", "about": "One team, a few databases", "price_month": 3999, "price_year": 39990, "currency": "INR", "trial_days": 14,
+   "limits": {"users": 5, "databases": 5, "migrations": 10, "endpoints": 10, "api_calls": 100000, "rows": 2000000, "syncs": 0, "jobs": 2, "sso": false}},
+  {"id": "business", "name": "Business", "about": "Several teams, data that has to stay fresh", "price_month": 15999, "price_year": 159990, "currency": "INR", "trial_days": 14,
+   "limits": {"users": 25, "databases": 20, "migrations": 50, "endpoints": 50, "api_calls": 1000000, "rows": 20000000, "syncs": 3, "jobs": 5, "sso": true}},
+  {"id": "enterprise", "name": "Enterprise", "about": "Higher volumes or special terms", "price_month": null, "price_year": null, "currency": "INR", "trial_days": 0,
+   "limits": {"users": null, "databases": null, "migrations": null, "endpoints": null, "api_calls": null, "rows": null, "syncs": null, "jobs": null, "sso": true}}
+]

@@ -147,8 +147,25 @@ def site(text: str) -> str:
     return f"{parts.scheme}://{host}" + ("" if plain else f":{port}")
 
 
+class ForgotIn(BaseModel):
+    who: str = Field(min_length=1, max_length=254)
+
+
+class WelcomeIn(BaseModel):
+    token: str = Field(max_length=200)
+    password: str = Field(min_length=10, max_length=200)
+
+
+class PlanIn(BaseModel):
+    plan: str = Field(max_length=40)
+    message: str = Field("", max_length=2000)
+
+
 def create_app(store: Store | None = None) -> FastAPI:
+    """The app for one organisation. `store.host` is set when it is one of many in the hosted service."""
     store = store or Store()
+    host = store.host
+    base = host.prefix if host else ""
     pool = Pool(store)
     mail = notify.Notifier(store)
 
@@ -174,12 +191,12 @@ def create_app(store: Store | None = None) -> FastAPI:
     if code:
         log.warning("No account exists yet. Open the app and use setup code %s", code)
 
-    @asynccontextmanager
-    async def lifespan(_app: FastAPI):
+    def start() -> None:
         mail.start()
         timer.start()
         syncer.resume()
-        yield
+
+    def stop() -> None:
         timer.stop()
         syncer.pause()
         runner.stopping = True
@@ -189,8 +206,16 @@ def create_app(store: Store | None = None) -> FastAPI:
         mail.stop()
         pool.close()
 
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        start()
+        yield
+        stop()
+
     app = FastAPI(title="DB Fabric Engine", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.store, app.state.pool, app.state.runner, app.state.mail, app.state.timer, app.state.syncer = store, pool, runner, mail, timer, syncer
+
+    app.state.start, app.state.stop = start, stop
 
     @app.exception_handler(ConnectorError)
     async def _connector_error(_r: Request, exc: ConnectorError):
@@ -200,6 +225,13 @@ def create_app(store: Store | None = None) -> FastAPI:
     async def _invalid(_r: Request, exc: RequestValidationError):
         e = exc.errors()[0]
         return JSONResponse({"detail": f"{str(e['loc'][-1]).capitalize()}: {e['msg'].lower()}."}, 422)
+
+    most_backup = MAX_BACKUP // 4 if host else MAX_BACKUP
+
+    def room(what: str) -> None:
+        """Refuse to make one more of something than the plan of a hosted organisation includes."""
+        if host and (full := host.full(what)):
+            raise HTTPException(402, full)
 
     known: dict[str, set[str]] = {"sites": set((store.setting(SITES) or {}).get("origins", []))}
 
@@ -218,7 +250,7 @@ def create_app(store: Store | None = None) -> FastAPI:
             if extra:
                 extra |= {"Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE", "Access-Control-Allow-Headers": "X-API-Key, Authorization, Content-Type", "Access-Control-Max-Age": "600"}
             return Response(None, 204, headers={**extra, "Vary": "Origin"})
-        if int(request.headers.get("content-length") or 0) > (MAX_BACKUP if path == "/internal/backups/upload" else MAX_BODY):
+        if int(request.headers.get("content-length") or 0) > (most_backup if path == "/internal/backups/upload" else MAX_BODY):
             return JSONResponse({"detail": "The request is too large."}, 413)
         if path.startswith("/internal/") and request.method not in ("GET", "HEAD") and request.headers.get("x-dbfabric") != "1":
             return JSONResponse({"detail": "Refused: the request did not come from the console."}, 403)
@@ -267,15 +299,23 @@ def create_app(store: Store | None = None) -> FastAPI:
     def signed_in(request: Request, token: str, r: Response | None = None) -> Response:
         r = r or JSONResponse({"ok": True})
         r.set_cookie(COOKIE, token, max_age=security.SESSION_SECONDS, httponly=True, samesite="strict",
-                     secure=request.url.scheme == "https", path="/internal")
+                     secure=request.url.scheme == "https", path=base + "/internal")
         return r
+
+    def has_sso() -> bool:
+        return not host or bool(host.limits.get("sso"))
+
+    def sso_included() -> None:
+        if not has_sso():
+            raise HTTPException(402, "Your plan does not include single sign-on. Choose another plan under Plan and usage.")
 
     # ---- account --------------------------------------------------------
     @app.get("/internal/session")
     def session(request: Request):
         found = security.session_user(store, request.cookies.get(COOKIE))
         return {"user": found["username"] if found else None, "name": found["full_name"] if found else None, "role": found["role"] if found else None, "source": found["source"] if found else None,
-                "must_change": bool(found and found["must_change"]), "sso": sso.settings(store)["enabled"], "setup": store.one("SELECT id FROM users LIMIT 1") is None, "version": __version__, "company": COMPANY}
+                "must_change": bool(found and found["must_change"]), "sso": sso.settings(store)["enabled"] and has_sso(), "setup": store.one("SELECT id FROM users LIMIT 1") is None, "version": __version__, "company": COMPANY,
+                "org": host.shown(found["role"] if found else None) if host else None}
 
     @app.post("/internal/setup")
     def setup(body: SetupIn, request: Request):
@@ -299,7 +339,7 @@ def create_app(store: Store | None = None) -> FastAPI:
         if throttle.blocked(who):
             raise HTTPException(429, "Too many attempts. Wait 15 minutes and try again.")
         token, how = security.login(store, body.username.strip(), body.password), ""
-        if not token:
+        if not token and has_sso():
             try:
                 token, how = directory.sign_in(store, body.username, body.password), "Active Directory"
             except sso.SsoError as exc:
@@ -318,7 +358,7 @@ def create_app(store: Store | None = None) -> FastAPI:
     def logout(request: Request):
         store.run("DELETE FROM sessions WHERE token=?", security.sha(request.cookies.get(COOKIE) or ""))
         r = JSONResponse({"ok": True})
-        r.delete_cookie(COOKIE, path="/internal")
+        r.delete_cookie(COOKIE, path=base + "/internal")
         return r
 
     @app.post("/internal/password")
@@ -334,6 +374,61 @@ def create_app(store: Store | None = None) -> FastAPI:
         store.run("DELETE FROM sessions WHERE user_id=? AND token<>?", me["id"], security.sha(request.cookies[COOKIE]))
         store.record(me["username"], "Own password changed", client=me["client"])
         return {"ok": True}
+
+    # ---- links in emails, only in the hosted service ----------------------
+    def link_for(uid: int, seconds: float) -> str:
+        token = security.secrets.token_urlsafe(32)
+        store.run("DELETE FROM links WHERE expires<? OR user_id=?", time.time(), uid)
+        store.run("INSERT INTO links(token, user_id, expires) VALUES (?,?,?)", security.sha(token), uid, time.time() + seconds)
+        return f"{host.address}/welcome#{token}"  # after the #, so that it stays out of server logs
+
+    def invite(uid: int, name: str, email: str, by: str) -> bool:
+        link = link_for(uid, 7 * 86400)
+        return host.letter(email, f"You are invited to {host.name} on DB Fabric", [f"{by} gave you an account in {host.name} on DB Fabric. Your user name is {name}.",
+                           "Choose a password to get in. The link works once, for 7 days."], link, "Choose a password")
+
+    if host:
+        app.state.link_for = link_for
+
+        @app.post("/internal/forgot")
+        def forgot(body: ForgotIn, request: Request):
+            """Always gives the same answer, so that nobody can find out who has an account."""
+            who, where = body.who.strip(), f"forgot {address(request)}"
+            if throttle.blocked(where):
+                raise HTTPException(429, "Too many attempts. Wait 15 minutes and try again.")
+            throttle.failed(where)
+            for u in store.all("SELECT * FROM users WHERE source='local' AND disabled=0 AND (username=? OR email=? COLLATE NOCASE) LIMIT 5", who, who):
+                to = u["email"] or u["username"]
+                if notify.ADDRESS.match(to) and not throttle.blocked(f"mail {u['id']}"):
+                    throttle.failed(f"mail {u['id']}")
+                    host.letter(to, "Choose a new password", [f"Somebody asked for a new password for {u['username']} in {host.name}. If it was not you, ignore this email and nothing changes.",
+                                "The link works once, for one hour."], link_for(u["id"], 3600), "Choose a new password")
+                    store.record(u["username"], "New password link sent", client=address(request))
+            return {"ok": True}
+
+        @app.post("/internal/welcome")
+        def welcome_link(body: WelcomeIn, request: Request):
+            with store.lock:
+                row = store.one("SELECT u.* FROM links l JOIN users u ON u.id=l.user_id WHERE l.token=? AND l.expires>? AND u.disabled=0 AND u.source='local'", security.sha(body.token), time.time())
+                if not row:
+                    raise HTTPException(400, "This link was used already or is too old. Ask for a new one with “Forgot your password?” on the sign-in page.")
+                store.run("DELETE FROM links WHERE user_id=?", row["id"])
+                store.run("UPDATE users SET password=?, must_change=0 WHERE id=?", security.hash_password(body.password), row["id"])
+                store.run("DELETE FROM sessions WHERE user_id=?", row["id"])
+            store.record(row["username"], "Password chosen with an email link", client=address(request))
+            return signed_in(request, security.open_session(store, row["id"]))
+
+        # ---- plan and usage ---------------------------------------------------
+        @app.get("/internal/plan")
+        def plan(_: dict = Depends(admin)):
+            return host.report()
+
+        @app.post("/internal/plan")
+        def ask_for_plan(body: PlanIn, me: dict = Depends(admin)):
+            said = host.choose(body.plan, body.message, me)
+            store.record(me["username"], "Plan changed" if said == "changed" else "Plan change asked for", host.plan_name if said == "changed" else body.plan, client=me["client"])
+            syncer.fit()
+            return {"done": said, **host.report()}
 
     # ---- profile --------------------------------------------------------
     def details(body: ProfileIn) -> dict:
@@ -373,32 +468,34 @@ def create_app(store: Store | None = None) -> FastAPI:
     # ---- single sign-on -------------------------------------------------
     def back_with(problem: str) -> Response:
         """Return to the sign-in page with a message. A cookie, so that a link cannot put words on our page."""
-        r = RedirectResponse("/", 303)
-        r.set_cookie("dbfabric_problem", quote(problem), max_age=60, samesite="lax")
+        r = RedirectResponse(base + "/", 303)
+        r.set_cookie("dbfabric_problem", quote(problem), max_age=60, samesite="lax", path=base or "/")
         return r
 
     @app.get("/internal/sso/start")
     def sso_start(request: Request):
+        sso_included()
         try:
             address, browser = entra.begin()
         except sso.SsoError as exc:
             return back_with(str(exc))
         r = RedirectResponse(address, 303)
         # Lax, because the browser comes back from Microsoft's site.
-        r.set_cookie("dbfabric_sso", browser, max_age=sso.PENDING_SECONDS, httponly=True, samesite="lax", secure=request.url.scheme == "https", path="/internal/sso")
+        r.set_cookie("dbfabric_sso", browser, max_age=sso.PENDING_SECONDS, httponly=True, samesite="lax", secure=request.url.scheme == "https", path=base + "/internal/sso")
         return r
 
     @app.get("/internal/sso/callback")
     def sso_callback(request: Request):
+        sso_included()
         try:
             token = entra.finish(dict(request.query_params), request.cookies.get("dbfabric_sso"))
-            r = signed_in(request, token, RedirectResponse("/", 303))
+            r = signed_in(request, token, RedirectResponse(base + "/", 303))
             store.record(security.session_user(store, token)["username"], "Signed in", detail="Microsoft Entra ID", client=address(request))
         except sso.SsoError as exc:
             log.info("single sign-on refused: %s", exc)
             store.record("Unknown", "Sign-in refused", detail=f"Microsoft Entra ID: {exc}", client=address(request))
             r = back_with(str(exc))
-        r.delete_cookie("dbfabric_sso", path="/internal/sso")
+        r.delete_cookie("dbfabric_sso", path=base + "/internal/sso")
         return r
 
     def shown_sso() -> dict:
@@ -412,8 +509,10 @@ def create_app(store: Store | None = None) -> FastAPI:
     @app.put("/internal/sso/settings")
     def save_sso(body: dict[str, Any], me: dict = Depends(admin)):
         old = sso.settings(store)
+        if body.get("enabled"):
+            sso_included()
         try:
-            c = sso.validate({**body, "client_secret": body.get("client_secret") or old["client_secret"]})
+            c = sso.validate({**body, **({"public_url": host.origin} if host else {}), "client_secret": body.get("client_secret") or old["client_secret"]})
             if c["enabled"]:
                 entra.discover(c["tenant"])
         except sso.SsoError as exc:
@@ -449,6 +548,8 @@ def create_app(store: Store | None = None) -> FastAPI:
 
     @app.put("/internal/directory")
     def save_directory(body: dict[str, Any], me: dict = Depends(admin)):
+        if body.get("enabled"):
+            sso_included()
         try:
             c = typed_directory(body)
             if c["enabled"] and (missing := directory.test(c)["missing"]):
@@ -462,7 +563,12 @@ def create_app(store: Store | None = None) -> FastAPI:
     # ---- email ----------------------------------------------------------
     def email_config(body: dict[str, Any], sending: bool | None = None) -> dict:
         try:
-            return notify.validate(notify.with_saved_secrets(body, notify.settings(store)), sending)
+            if host:
+                body = {**body, "public_url": host.origin}
+            c = notify.validate(notify.with_saved_secrets(body, notify.settings(store)), sending, bool(host))
+            if host and c["method"] == "included":
+                host.check_recipients([r["address"] for r in c["recipients"]])
+            return c
         except notify.EmailError as exc:
             raise HTTPException(400, str(exc)) from None
 
@@ -481,7 +587,10 @@ def create_app(store: Store | None = None) -> FastAPI:
         """Send one email with the settings on the screen, saved or not."""
         c = email_config({**body.settings, "recipients": []}, sending=True)
         try:
-            mail.test(c, notify.address(body.to, "The test address"))
+            to = notify.address(body.to, "The test address")
+            if host and c["method"] == "included":
+                host.check_recipients([to])
+            mail.test(c, to)
         except notify.EmailError as exc:
             raise HTTPException(400, str(exc)) from None
         return {"ok": True}
@@ -526,6 +635,8 @@ def create_app(store: Store | None = None) -> FastAPI:
 
     # ---- backups of the app's own settings -------------------------------
     def put_back(data: bytes, me: dict, name: str) -> dict:
+        if host:
+            host.check_backup(data)
         with syncer.lock, runner.lock:
             if store.one("SELECT id FROM runs WHERE status IN ('queued','running')"):
                 raise HTTPException(409, "A migration is running. Wait until it ends, or stop it first.")
@@ -564,7 +675,7 @@ def create_app(store: Store | None = None) -> FastAPI:
         raw = bytearray()
         async for part in request.stream():
             raw += part
-            if len(raw) > MAX_BACKUP:
+            if len(raw) > most_backup:
                 raise HTTPException(413, "The file is too large to be a backup.")
         password = unquote(request.headers.get("x-backup-password") or "")
         return await run_in_threadpool(lambda: put_back(backup.unseal(bytes(raw), password), me, "uploaded file"))
@@ -588,13 +699,18 @@ def create_app(store: Store | None = None) -> FastAPI:
 
     @app.post("/internal/users")
     def add_user(body: UserIn, me: dict = Depends(admin)):
-        password, about = security.temporary_password(), details(body)
+        room("users")
+        password, about, name = security.temporary_password(), details(body), body.username.strip()
+        if host and not about.get("email") and notify.ADDRESS.match(name):
+            about["email"] = name
         try:
             uid = security.create_user(store, body.username.strip(), password, body.role, must_change=True)
         except sqlite3.IntegrityError:
             raise HTTPException(409, f"There is already an account called “{body.username.strip()}”.") from None
         profile.save(store, existing("users", uid, "account"), about)
         note("users", me, f"User added as {body.role}", body.username.strip(), "/users")
+        if host and about.get("email") and invite(uid, name, about["email"], me["full_name"] or me["username"]):
+            return {"id": uid, "invited": about["email"]}
         return {"id": uid, "password": password}
 
     @app.put("/internal/users/{uid}")
@@ -623,6 +739,8 @@ def create_app(store: Store | None = None) -> FastAPI:
             raise HTTPException(400, f"This person signs in with {'Entra ID' if row['source'] == 'entra' else 'Active Directory'} and has no password here.")
         if uid == me["id"]:
             raise HTTPException(400, "Change your own password on your profile page.")
+        if host:
+            store.run("DELETE FROM links WHERE user_id=?", uid)
         password = security.temporary_password()
         store.run("UPDATE users SET password=?, must_change=1 WHERE id=?", security.hash_password(password), uid)
         store.run("DELETE FROM sessions WHERE user_id=?", uid)
@@ -659,7 +777,7 @@ def create_app(store: Store | None = None) -> FastAPI:
 
     def check_config(body: ConnectionIn, saved: dict | None = None) -> tuple[dict, dict]:
         """Split form values into plain and secret. Empty secrets keep their saved value."""
-        if body.engine not in BY_ID:
+        if body.engine not in BY_ID or host and body.engine == "sqlite":
             raise HTTPException(400, "Unknown database type.")
         hidden = secret_names(body.engine)
         old = json.loads(store.fernet.decrypt(saved["secrets"])) if saved and saved["engine"] == body.engine else {}
@@ -701,7 +819,7 @@ def create_app(store: Store | None = None) -> FastAPI:
 
     @app.get("/internal/engines")
     def engines(_: dict = Depends(user)):
-        return ENGINES
+        return [e for e in ENGINES if e["id"] != "sqlite"] if host else ENGINES
 
     @app.get("/internal/connections")
     def connections(me: dict = Depends(user)):
@@ -719,6 +837,8 @@ def create_app(store: Store | None = None) -> FastAPI:
 
     def save_connection(body: ConnectionIn, cid: int | None, me: dict) -> dict:
         saved = existing("connections", cid, "connection") if cid else None
+        if not saved:
+            room("databases")
         plain, secret = check_config(body, saved)
         ok, message = probe(body.engine, {**plain, **secret}, list(secret.values()))
         now, what_changed = time.time(), BY_ID[body.engine]["label"]
@@ -842,6 +962,8 @@ def create_app(store: Store | None = None) -> FastAPI:
             raise HTTPException(400, "Unknown kind of check.")
         if mid:
             not_live(mid, "change")
+        else:
+            room("migrations")
         now, old = time.time(), mid
         values = (body.name.strip(), body.source_id, body.target_id, json.dumps(body.spec), now)
         try:
@@ -1000,6 +1122,8 @@ def create_app(store: Store | None = None) -> FastAPI:
 
     def save_endpoint(body: EndpointIn, eid: int | None, me: dict) -> dict:
         existing("connections", body.connection_id, "connection")
+        if not eid:
+            room("endpoints")
         serve.check(body.method, body.path, body.spec)
         for other in store.all("SELECT id, name, method, path FROM endpoints"):
             if other["id"] != eid and other["method"] == body.method and serve.shape(other["path"]) == serve.shape(body.path):
@@ -1172,6 +1296,9 @@ def create_app(store: Store | None = None) -> FastAPI:
                         headers["Retry-After"] = str(wait)
                         log_it = left == -1  # one line a minute, so that a runaway program does not fill the log
                         raise serve.RequestError(f"This API key can make {key['per_minute']} requests a minute. Try again in {wait} seconds.", 429)
+            if host and (stopped := host.count_call()):
+                log_it = False
+                raise serve.RequestError(*stopped)
             action = serve.action_of(e["spec"])
             if records is not None and action == "read":
                 raise serve.RequestError("The request body has to be a JSON object.")
@@ -1228,7 +1355,7 @@ def create_app(store: Store | None = None) -> FastAPI:
         rows = store.all("SELECT * FROM endpoints WHERE enabled=1 ORDER BY path, method")
         for r in rows:
             r["spec"] = json.loads(r["spec"])
-        return docs.build([r for r in rows if allowed(r)], types, str(request.base_url) + "api", __version__)
+        return docs.build([r for r in rows if allowed(r)], types, (host.address if host else str(request.base_url).rstrip("/")) + "/api", __version__)
 
     @app.get("/internal/docs")
     def console_docs(request: Request, _: dict = Depends(user)):

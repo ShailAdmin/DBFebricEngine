@@ -1,10 +1,10 @@
 import { type FormEvent, useEffect, useState } from "react";
 import { get, post, put, when } from "../api";
-import { Button, Dialog, Empty, Field, Input, Loading, Notice, Page, Segmented, Select, useData, useToast } from "../ui";
+import { Button, Dialog, Empty, Field, Input, Loading, Notice, Page, Segmented, Select, useData, useOrg, useToast } from "../ui";
 
 type Recipient = { address: string; events: string[] };
 type Settings = {
-  enabled: boolean; method: "smtp" | "microsoft"; host: string; port: number | string; security: string; username: string; password?: string;
+  enabled: boolean; method: "included" | "smtp" | "microsoft"; host: string; port: number | string; security: string; username: string; password?: string;
   tenant: string; client_id: string; client_secret?: string; from_address: string; from_name: string; public_url: string; details: boolean;
   recipients: Recipient[]; has_password: boolean; has_client_secret: boolean; events: { id: string; label: string }[];
 };
@@ -32,6 +32,7 @@ function Form({ saved }: { saved: Settings }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [testing, setTesting] = useState(false);
+  const org = useOrg();
   const toast = useToast();
   const set = (patch: Partial<Settings>) => setC((x) => ({ ...x, ...patch }));
   const person = (i: number, patch: Partial<Recipient>) => set({ recipients: c.recipients.map((r, n) => (n === i ? { ...r, ...patch } : r)) });
@@ -77,13 +78,13 @@ function Form({ saved }: { saved: Settings }) {
         <section className="panel">
           <h2>What the emails contain</h2>
           <label className="check top"><input type="checkbox" checked={c.details} onChange={(e) => set({ details: e.target.checked })} /><span>Include the database's error message when something fails. These messages can contain values from your rows.</span></label>
-          {text("public_url", "Address of this app", "https://data.example.com", "Used for the link in each email. Leave it empty to send no link.")}
+          {!org && text("public_url", "Address of this app", "https://data.example.com", "Used for the link in each email. Leave it empty to send no link.")}
         </section>
       </div>
       <aside className="panel">
         <h2>How emails are sent</h2>
-        <Segmented label="Send with" value={c.method} onChange={(method) => set({ method })} options={[["smtp", "Mail server (SMTP)"], ["microsoft", "Microsoft 365"]]} />
-        {c.method === "smtp" ? <>
+        <Segmented label="Send with" value={c.method} onChange={(method) => set({ method })} options={[...(org ? [["included", "DB Fabric"] as ["included", string]] : []), ["smtp", "Mail server (SMTP)"], ["microsoft", "Microsoft 365"]]} />
+        {c.method === "included" ? <p className="help">We send the emails for you. Recipients have to be users of this organisation. To write to anyone else, use your own mail server or Microsoft 365.</p> : c.method === "smtp" ? <>
           {text("host", "Mail server", "smtp.example.com")}
           <div className="grid">
             <Field label="Encryption">{(id) => <Select id={id} value={c.security} options={[["starttls", "STARTTLS"], ["tls", "TLS"], ["none", "None"]]}
@@ -98,7 +99,7 @@ function Form({ saved }: { saved: Settings }) {
           {text("client_id", "Application (client) ID", "00000000-0000-0000-0000-000000000000")}
           {secret("client_secret", "Client secret value", c.has_client_secret)}
         </>}
-        {text("from_address", "Send from", "dbfabric@example.com", c.method === "microsoft" ? "An existing mailbox in your Microsoft 365." : undefined)}
+        {c.method !== "included" && text("from_address", "Send from", "dbfabric@example.com", c.method === "microsoft" ? "An existing mailbox in your Microsoft 365." : undefined)}
         {c.method === "smtp" && text("from_name", "Sender name")}
         <div><Button onClick={() => setTesting(true)}>Send a test email</Button></div>
       </aside>

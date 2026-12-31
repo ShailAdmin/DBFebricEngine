@@ -87,6 +87,8 @@ class Syncer:
     # ---- turning on and off ----------------------------------------------
     def start(self, mid: int, settings: dict, actor: str) -> None:
         with self.lock, self.runner.lock:
+            if self.store.host and (full := self.store.host.full("syncs", len(self.watches))):
+                raise ConnectorError(full)
             row = self.store.one("SELECT * FROM migrations WHERE id=?", mid)
             if self.store.one("SELECT id FROM runs WHERE migration_id=? AND status IN ('queued','running')", mid):
                 raise ConnectorError("This migration is running. Wait until it ends.")
@@ -114,10 +116,18 @@ class Syncer:
 
     def resume(self) -> None:
         """Go on with the syncs that were on when the app stopped."""
+        self.fit()
         with self.lock:
             for r in self.store.all("SELECT migration_id FROM syncs WHERE running=1"):
                 if r["migration_id"] not in self.watches:
                     self._launch(r["migration_id"])
+
+    def fit(self) -> None:
+        """Turn off the newest syncs when the plan allows fewer than are on."""
+        most = self.store.host.limits.get("syncs") if self.store.host else None
+        for r in self.store.all("SELECT s.migration_id AS id, m.name FROM syncs s JOIN migrations m ON m.id=s.migration_id WHERE s.running=1 ORDER BY s.started")[most:] if most is not None else []:
+            self.turn_off(r["id"])
+            self.store.record("Plan", "Live sync turned off", r["name"], f"The plan includes {most} live syncs")
 
     def pause(self) -> None:
         self._halt(list(self.watches))
@@ -222,18 +232,26 @@ class Syncer:
         return plans
 
     def _round(self, w: Watch, source: Connector, target: Connector, plans: list[Plan]) -> None:
+        if self.store.host:
+            self.store.host.may_copy()
         spec = json.loads(w.row["spec"])
         schema = spec.get("source_schema") or source.default_schema()
         groups = group_plans(target, plans)
         for group in groups:
-            self._copy(w, source, target, spec, schema, group)
+            spent: list[int] = []
+            try:
+                self._copy(w, source, target, spec, schema, group, spent)
+            except BaseException:
+                if spent and target.transactional:
+                    self.store.host.spend(-sum(spent))
+                raise
         if w.settings["deletes"] and time.monotonic() - w.swept >= w.settings["sweep"] * 60 or w.settings["deletes"] and not w.swept:
             for group in groups:
                 for p in reversed(group):  # rows that point at others go first
                     self._sweep(w, source, target, schema, p)
             w.swept = time.monotonic()
 
-    def _copy(self, w: Watch, source: Connector, target: Connector, spec: dict, schema: str | None, group: list[Plan]) -> None:
+    def _copy(self, w: Watch, source: Connector, target: Connector, spec: dict, schema: str | None, group: list[Plan], spent: list[int]) -> None:
         """Bring the tables of one group up to date, in one transaction where the target has them."""
         written: dict[int, int] = {}
         seen: dict[int, dict[bytes, bytes]] = {}
@@ -265,6 +283,9 @@ class Syncer:
                     if fresh:
                         if writer is None:
                             writer = stack.enter_context(target.writer())
+                        if self.store.host:
+                            self.store.host.spend(len(fresh))
+                            spent.append(len(fresh))
                         writer.upsert(p.ref, fresh, p.keys)
                         done += len(fresh)
                     if w.state["state"] == "starting" or first:

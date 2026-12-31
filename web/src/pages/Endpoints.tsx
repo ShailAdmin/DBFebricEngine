@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { type Action, type Call, type Column, type Connection, del, type EndpointFull, type EndpointRow, type EndpointSpec, type FieldValue, get, type Param, post, put, type SchemaInfo, type Table, when } from "../api";
+import { BASE, type Action, type Call, type Column, type Connection, del, type EndpointFull, type EndpointRow, type EndpointSpec, type FieldValue, get, type Param, post, put, type SchemaInfo, type Table, when } from "../api";
 import { Button, Confirm, Copy, Empty, Field, go, Icon, Input, Link, Loading, Notice, Page, Segmented, Select, setLeaveGuard, useCan, useData, useToast } from "../ui";
 import { Filters } from "./MigrationEditor";
 
@@ -307,7 +307,7 @@ function TryIt({ ready, body, params, method, path, open, action }: { ready: boo
   const inPath = (n: string) => path.includes(`{${n}}`);
   const rest = params.filter((p) => !inPath(p.name) && values[p.name]);
   const inBody = ["POST", "PUT", "PATCH"].includes(method);
-  const url = location.origin + "/api" + path.replace(/\{(\w+)\}/g, (_, n) => q(values[n] || n)) + (!inBody && rest.length ? "?" + rest.map((p) => `${p.name}=${q(values[p.name])}`).join("&") : "");
+  const url = location.origin + BASE + "/api" + path.replace(/\{(\w+)\}/g, (_, n) => q(values[n] || n)) + (!inBody && rest.length ? "?" + rest.map((p) => `${p.name}=${q(values[p.name])}`).join("&") : "");
   const curl = [`curl ${method === "GET" ? "" : `-X ${method} `}${quote(url)}`, ...(open ? [] : ["  -H 'X-API-Key: YOUR_KEY'"]), ...(inBody ? ["  -H 'Content-Type: application/json'", `  -d ${quote(JSON.stringify(Object.fromEntries(rest.map((p) => [p.name, values[p.name]]))))}`] : [])].join(" \\\n");
   return (
     <aside className="try">

@@ -77,6 +77,8 @@ class Throttle:
 
 def setup_code(store: Store) -> str | None:
     """The one-time code that proves the first visitor controls the server."""
+    if store.host is not None:  # an organisation in the hosted service. The code belongs to the operator
+        return None
     path = data_dir() / "setup-code"
     if store.one("SELECT id FROM users LIMIT 1"):
         path.unlink(missing_ok=True)

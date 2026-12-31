@@ -15,12 +15,13 @@ import { MigrationPage, Migrations } from "./pages/Migrations";
 import { Notifications } from "./pages/Notifications";
 import { Overview } from "./pages/Overview";
 import { Settings } from "./pages/Settings";
-import { SignIn } from "./pages/SignIn";
+import { Plan, PlanNotice } from "./pages/Plan";
+import { ChoosePassword, SignIn } from "./pages/SignIn";
 import { Users } from "./pages/Users";
 import "./styles.css";
-import { Empty, go, Icon, Link, Loading, Notice, type Role, RoleCtx, Toasts, usePath } from "./ui";
+import { Empty, go, Icon, Link, Loading, Notice, type Org, OrgCtx, type Role, RoleCtx, Toasts, usePath } from "./ui";
 
-export type Session = { user: string | null; name: string | null; role: Role | null; source: "local" | "entra" | "ldap" | null; must_change: boolean; sso: boolean; setup: boolean; version: string; company: string };
+export type Session = { user: string | null; name: string | null; role: Role | null; source: "local" | "entra" | "ldap" | null; must_change: boolean; sso: boolean; setup: boolean; version: string; company: string; org: Org | null };
 
 const NAV: [string, string, string][] = [
   ["/", "Overview", "home"], ["/databases", "Databases", "database"], ["/migrations", "Migrations", "move"],
@@ -42,6 +43,7 @@ function screen(path: string, session: Session, reload: () => void) {
   if (area === "notifications" && session.role === "admin") return <Notifications />;
   if (area === "audit" && session.role === "admin") return <Audit />;
   if (area === "settings" && session.role === "admin") return <Settings onRestored={() => { go("/"); reload(); }} />;
+  if (area === "plan" && session.org && session.role === "admin") return <Plan onChanged={reload} />;
   if (area === "activity") return <Activity />;
   if (area === "docs") return <Docs signedIn />;
   if (area === "keys") return <Keys />;
@@ -54,7 +56,7 @@ function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [error, setError] = useState("");
   const [open, setOpen] = useState(false);
-  useEffect(() => { if (session) document.title = `DB Fabric Engine | ${session.company}`; }, [session?.company]);
+  useEffect(() => { if (session) document.title = `${session.org?.name ?? "DB Fabric Engine"} | ${session.org ? "DB Fabric" : session.company}`; }, [session?.company]);
   const load = () => get<Session>("/session").then((s) => { setSession(s); setError(""); }, (e: Error) => setError(e.message));
   useEffect(() => {
     load();
@@ -66,17 +68,19 @@ function App() {
   if (error) return <main className="bare"><Notice>{error}</Notice></main>;
   if (!session) return <main className="bare"><Loading /></main>;
   if (path === "/docs" && (!session.user || session.must_change)) return <main id="main" className="opendocs"><img className="logo" src="/logo.svg" alt={session.company} /><Docs signedIn={false} /></main>;
+  if (path === "/welcome" && session.org) return <ChoosePassword session={session} onDone={() => { go("/", true); load(); }} />;
   if (!session.user) return <SignIn session={session} onDone={load} />;
   if (session.must_change) return (
     <main className="bare stack"><h1>Choose your own password</h1><p className="none">You signed in with a temporary password. Pick a new one to continue.</p><PasswordForm label="Set password" onDone={load} /></main>
   );
-  const nav = session.role === "admin" ? [...NAV, ["/users", "Users and sign-in", "users"], ["/notifications", "Notifications", "mail"], ["/audit", "Audit log", "log"], ["/settings", "Settings", "gear"]] : NAV;
+  const nav = session.role === "admin" ? [...NAV, ["/users", "Users and sign-in", "users"], ["/notifications", "Notifications", "mail"], ["/audit", "Audit log", "log"], ["/settings", "Settings", "gear"], ...(session.org ? [["/plan", "Plan and usage", "card"] as [string, string, string]] : [])] : NAV;
   return (
     <RoleCtx.Provider value={session.role ?? "reader"}>
+    <OrgCtx.Provider value={session.org}>
     <div className="shell">
       <nav className={"side" + (open ? " open" : "")} aria-label="Main">
         <div className="brand">
-          <img src="/favicon.svg?2" alt="" width="30" height="30" /><span>DB Fabric<small>{session.company}</small></span>
+          <img src="/favicon.svg?2" alt="" width="30" height="30" /><span>DB Fabric<small>{session.org?.name ?? session.company}</small></span>
           <button className="plain burger" aria-label="Menu" aria-expanded={open} onClick={() => setOpen(!open)}><Icon name="menu" /></button>
         </div>
         <ul>
@@ -90,8 +94,9 @@ function App() {
           <button className="plain" onClick={async () => { await post("/logout"); go("/"); load(); }}>Sign out</button>
         </div>
       </nav>
-      <main id="main">{screen(path, session, load)}</main>
+      <main id="main"><PlanNotice />{screen(path, session, load)}</main>
     </div>
+    </OrgCtx.Provider>
     </RoleCtx.Provider>
   );
 }

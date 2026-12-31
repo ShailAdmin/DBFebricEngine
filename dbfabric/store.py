@@ -116,6 +116,10 @@ UPGRADES = [
     CREATE TABLE syncs (migration_id INTEGER PRIMARY KEY REFERENCES migrations(id) ON DELETE CASCADE, running INTEGER NOT NULL, settings TEXT NOT NULL, actor TEXT,
       started REAL NOT NULL, last_ok REAL, last_change REAL, written INTEGER NOT NULL DEFAULT 0, deleted INTEGER NOT NULL DEFAULT 0, error TEXT);
     """,
+    # Links in emails that let one person choose a password, once.
+    """
+    CREATE TABLE links (token TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires REAL NOT NULL);
+    """,
 ]
 
 
@@ -127,6 +131,7 @@ def data_dir() -> Path:
 
 class Store:
     def __init__(self, folder: Path | None = None):
+        self.host: Any = None  # in the hosted service: the organisation this belongs to (see cloud.py)
         self.folder = folder = folder or data_dir()
         old = os.umask(0o077)
         try:

@@ -18,6 +18,7 @@ from sqlalchemy import event
 from sqlalchemy.dialects import mssql, mysql, oracle, postgresql
 from sqlalchemy.pool import NullPool
 
+from .. import network
 from .. import types as T
 from .base import Column, Connector, ConnectorError, Filter, Refused, TableRef, Writer, _alike, too_many
 
@@ -87,6 +88,7 @@ class SqlConnector(Connector):
             options.update(pool_size=1, max_overflow=10, pool_pre_ping=True)
         self.engine = sa.create_engine(url, **options)
         event.listen(self.engine, "connect", self._on_connect)
+        event.listen(self.engine, "do_connect", self._before_connect)
 
     # ---- opening --------------------------------------------------------
     def _url(self, drivername: str, c: dict, **query: str) -> sa.URL:
@@ -186,6 +188,13 @@ class SqlConnector(Connector):
         if c.get("location"):
             options["location"] = c["location"]
         return f"bigquery://{c['project']}", options
+
+    def _before_connect(self, _dialect, _record, _args, kwargs: dict) -> None:
+        """Look at the address again for every connection, because a name can point somewhere else by now."""
+        if network.on and self.config.get("host"):
+            found = network.lookup(self.config["host"])
+            if self.driver in ("postgresql", "cockroachdb"):
+                kwargs["hostaddr"] = found
 
     def _on_connect(self, raw, _record) -> None:
         api = self.purpose == "api"

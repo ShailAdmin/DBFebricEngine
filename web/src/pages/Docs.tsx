@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { get } from "../api";
+import { BASE, get } from "../api";
 import { Button, Copy, Empty, Field, Input, Link, Loading, Notice, Page } from "../ui";
 
 type Schema = { type?: string | string[]; format?: string; description?: string; default?: unknown; minimum?: number; maximum?: number; properties?: Record<string, Schema>; required?: string[]; items?: Schema };
@@ -39,7 +39,7 @@ export function Docs({ signedIn }: { signedIn: boolean }) {
     try {
       if (signedIn) setDoc(await get<Doc>("/docs"));
       else {
-        const r = await fetch("/docs/openapi.json", { headers: key.trim() ? { "X-API-Key": key.trim() } : {} });
+        const r = await fetch(BASE + "/docs/openapi.json", { headers: key.trim() ? { "X-API-Key": key.trim() } : {} });
         const body = await r.json();
         if (!r.ok) throw new Error(body.detail);
         setDoc(body);
@@ -62,7 +62,7 @@ export function Docs({ signedIn }: { signedIn: boolean }) {
   const current = ops.find((o) => o.id === open) ?? shown[0];
   return (
     <Page title="API documentation" sub={signedIn ? "Developers can open this page without an account. They see the endpoints their API key can call." : "How to call each endpoint, and what it answers."}
-      actions={ops.length > 0 && <>{signedIn && <Copy text={location.origin + "/docs"} label="Copy link for developers" />}<Button icon="down" onClick={save}>Download openapi.json</Button></>}>
+      actions={ops.length > 0 && <>{signedIn && <Copy text={location.origin + BASE + "/docs"} label="Copy link for developers" />}<Button icon="down" onClick={save}>Download openapi.json</Button></>}>
       {!signedIn && <form className="keybox" onSubmit={(e) => { e.preventDefault(); load(); }}>
         <Field label="Your API key" help="Shows the endpoints this key can call, and is used when you try them. It is not stored.">{(f) => <Input id={f} type="password" value={key} onChange={(e) => setKey(e.target.value)} />}</Field>
         <Button type="submit" busy={busy}>Show my endpoints</Button></form>}

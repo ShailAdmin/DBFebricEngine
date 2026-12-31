@@ -54,6 +54,8 @@ class EmailError(Exception):
 
 
 def settings(store: Store) -> dict:
+    if store.host:
+        return {**DEFAULTS, "method": "included", **(store.setting(SETTING) or {}), "public_url": store.host.address}
     return {**DEFAULTS, **(store.setting(SETTING) or {})}
 
 
@@ -80,14 +82,14 @@ def address(value: object, what: str) -> str:
     return text
 
 
-def validate(config: dict, sending: bool | None = None) -> dict:
+def validate(config: dict, sending: bool | None = None, included: bool = False) -> dict:
     """Check settings typed in by an admin and return them tidied up."""
     c = {k: (v.strip() if isinstance(v, str) and k not in SECRETS else v) for k, v in {**DEFAULTS, **config}.items() if k in DEFAULTS}
     c["enabled"], c["details"] = bool(c["enabled"]), bool(c["details"])
     for k, default in DEFAULTS.items():
         if isinstance(default, str) and not isinstance(c[k], str):
             raise EmailError(f"The value for {k} has to be text.")
-    if c["method"] not in ("smtp", "microsoft") or c["security"] not in ("starttls", "tls", "none"):
+    if c["method"] not in ("smtp", "microsoft", *(["included"] if included else [])) or c["security"] not in ("starttls", "tls", "none"):
         raise EmailError("Choose how emails are sent.")
     try:
         c["port"] = int(c["port"])
@@ -114,13 +116,14 @@ def validate(config: dict, sending: bool | None = None) -> dict:
     c["recipients"] = people
     if not (c["enabled"] if sending is None else sending):
         return c
-    c["from_address"] = address(c["from_address"], "The sender")
+    if c["method"] != "included":
+        c["from_address"] = address(c["from_address"], "The sender")
     if c["method"] == "smtp":
         if not c["host"] or re.search(r"[\s/]", c["host"]):
             raise EmailError("Enter the name of your mail server, such as smtp.example.com.")
         if c["username"] and c["security"] == "none":
             raise EmailError("A user name and password can only be sent over an encrypted connection. Choose STARTTLS or TLS, or leave the user name empty.")
-    else:
+    elif c["method"] == "microsoft":
         if not sso.TENANT_RE.match(c["tenant"]) or c["tenant"].lower() in sso.SHARED_TENANTS:
             raise EmailError("Enter your own directory (tenant) ID.")
         if not c["client_id"] or not c["client_secret"]:
@@ -219,6 +222,18 @@ def compose(title: str, facts: list[tuple[str, str]], tables: list[tuple[str, st
     return "\n".join(lines) + "\n", page
 
 
+def letter(title: str, paragraphs: list[str], link: str = "", label: str = "", sign: str = COMPANY) -> tuple[str, str]:
+    """A plain message to one person, as text and as HTML."""
+    e = html.escape
+    text = "\n\n".join([title, *paragraphs, *([f"{label}: {link}"] if link else []), sign]) + "\n"
+    page = ('<div style="font:15px/1.55 -apple-system,Segoe UI,Arial,sans-serif;color:#1d1f2b;max-width:560px;margin:0 auto;padding:24px">'
+            f'<h1 style="font-size:20px;line-height:1.3;margin:0 0 16px">{e(title)}</h1>' + "".join(f'<p style="margin:0 0 14px">{e(p)}</p>' for p in paragraphs)
+            + (f'<p style="margin:22px 0"><a href="{e(link)}" style="background:#1c2250;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none;font-weight:600">{e(label)}</a></p>'
+               f'<p style="color:#5d6070;font-size:13px;overflow-wrap:anywhere">If the button does not work, open this address: {e(link)}</p>' if link else "")
+            + f'<p style="color:#5d6070;font-size:13px;margin-top:24px">{e(sign)}</p></div>')
+    return text, page
+
+
 def _clock(at: float) -> str:
     return time.strftime("%d %b %Y, %H:%M UTC", time.gmtime(at))
 
@@ -310,7 +325,13 @@ class Notifier:
 
     def test(self, c: dict, to: str) -> None:
         text, page = compose("Email from DB Fabric works", [("Sent to", to), ("When", _clock(time.time()))], link=c["public_url"] or None, tone="#2c7a4b")
-        deliver(c, to, "[DB Fabric] Test email", text, page)
+        self.post(c, to, "[DB Fabric] Test email", text, page)
+
+    def post(self, c: dict, to: str, subject: str, text: str, page: str) -> None:
+        if c["method"] == "included":
+            self.store.host.post(to, subject, text, page)
+        else:
+            deliver(c, to, subject, text, page)
 
     # ---- the queue ----------------------------------------------------------
     def save(self, c: dict) -> None:
@@ -349,7 +370,7 @@ class Notifier:
     def _send(self, row: dict) -> None:
         tries = row["attempts"] + 1
         try:
-            deliver(settings(self.store), row["recipient"], row["subject"], row["text"], row["page"])
+            self.post(settings(self.store), row["recipient"], row["subject"], row["text"], row["page"])
         except Exception as exc:
             known = isinstance(exc, EmailError)
             if not known:

@@ -7,6 +7,7 @@ import getpass
 import logging
 import os
 import sys
+from pathlib import Path
 
 from . import __version__
 
@@ -24,22 +25,43 @@ def main() -> None:
     sub.add_parser("backups", help="list the copies of the settings on this server")
     b = sub.add_parser("restore", help="put a copy of the settings back. Stop the service first")
     b.add_argument("name")
+    for p in (r, sub.choices["backups"], b):
+        p.add_argument("--org", help="in the hosted service: the address name of an organisation. Without it, the operator's own accounts")
     args = parser.parse_args()
 
-    from . import backup, security
-    from .store import Store, data_dir
+    from . import backup, security, store as stored
+    cloud = os.environ.get("DBFABRIC_MODE") == "cloud"
+
+    def folder() -> Path:
+        """Where the accounts are: the app's own folder, or in the hosted service the operator's or one organisation's."""
+        root = stored.data_dir()
+        if not cloud:
+            return root
+        if not getattr(args, "org", None):
+            (root / "platform").mkdir(mode=0o700, parents=True, exist_ok=True)
+            return root / "platform"
+        db = stored.Store(root / "platform")
+        row = db.one("SELECT 1 FROM sqlite_master WHERE name='orgs'") and db.one("SELECT folder FROM orgs WHERE slug=?", args.org)
+        if not row:
+            sys.exit(f"There is no organisation called {args.org}.")
+        return root / "orgs" / row["folder"]
+
+    def Store() -> stored.Store:
+        return stored.Store(folder())
     if args.command == "serve":
         import uvicorn
 
         from .app import create_app
         logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
         logging.getLogger("cassandra").setLevel(logging.ERROR)
+        if cloud:
+            from .cloud import create_cloud
         # Only a reverse proxy on this machine may say who the caller is.
-        uvicorn.run(create_app(), host=args.host, port=args.port, proxy_headers=True, forwarded_allow_ips="127.0.0.1", access_log=False)
+        uvicorn.run(create_cloud() if cloud else create_app(), host=args.host, port=args.port, proxy_headers=True, forwarded_allow_ips="127.0.0.1", access_log=False)
     elif args.command == "setup-code":
         print(security.setup_code(Store()) or "An account already exists, so no setup code is needed.")
     elif args.command == "backups":
-        for b in backup.listed(data_dir()):
+        for b in backup.listed(folder()):
             print(b["name"])
     elif args.command == "restore":
         try:

@@ -1,7 +1,7 @@
 import { type FormEvent, useState } from "react";
 import { ago, del, get, post, put } from "../api";
 import { type Details, DetailFields, NO_DETAILS } from "./Account";
-import { Button, Confirm, Copy, Dialog, Field, Input, Link, Loading, Notice, Page, type Role, Segmented, Select, useData, useToast } from "../ui";
+import { Button, Confirm, Copy, Dialog, Field, Input, Link, Loading, Notice, Page, type Role, Segmented, Select, useData, useOrg, useToast } from "../ui";
 
 export const ROLES: { id: Role; label: string; what: string }[] = [
   { id: "reader", label: "Reader", what: "Sees databases, tables, migrations, endpoints and their history. Cannot see rows of data, run or change anything." },
@@ -28,6 +28,7 @@ function People({ me, adding, setAdding }: { me: string; adding: boolean; setAdd
   const { data, error, reload } = useData(() => get<User[]>("/users"), []);
   const [ask, setAsk] = useState<{ what: "reset" | "drop"; user: User } | null>(null);
   const [fresh, setFresh] = useState<{ name: string; password: string } | null>(null);
+  const org = useOrg();
   const toast = useToast();
   const edit = async (u: User, patch: { role?: string; disabled?: boolean }, done: string) => {
     try {
@@ -48,14 +49,14 @@ function People({ me, adding, setAdding }: { me: string; adding: boolean; setAdd
           <td>{u.email && u.email !== u.username ? <a href={`mailto:${u.email}`}>{u.email}</a> : u.email ? "Same as user name" : ""}{u.phone && <div className="small">{u.phone}</div>}{!u.email && !u.phone && <span className="none">Not given</span>}</td>
           <td>{u.source === "local" ? <Select aria-label={`Role of ${u.username}`} value={u.role} options={OPTIONS} disabled={self} onChange={(e) => edit(u, { role: e.target.value }, `${u.username} is now ${e.target.value === "admin" ? "an" : "a"} ${e.target.value}`)} /> : <>{ROLES.find((r) => r.id === u.role)?.label} <span className="small">set in {u.source === "entra" ? "Entra ID" : "Active Directory"}</span></>}</td>
           <td>{u.source === "local" ? "Password" : u.source === "entra" ? "Microsoft" : "Active Directory"}</td><td>{ago(u.last_login)}</td>
-          <td>{u.disabled ? <span className="status off">Turned off</span> : u.must_change ? <span className="status warn">Temporary password</span> : <span className="status good">Active</span>}</td>
+          <td>{u.disabled ? <span className="status off">Turned off</span> : u.must_change ? <span className="status warn">{org && !u.last_login ? "Invited" : "Temporary password"}</span> : <span className="status good">Active</span>}</td>
           <td className="rowactions">{!self && <>
             {u.source === "local" && <Button kind="quiet" onClick={() => setAsk({ what: "reset", user: u })}>Reset password</Button>}
             <Button kind="quiet" onClick={() => edit(u, { disabled: !u.disabled }, u.disabled ? `${u.username} can sign in again` : `${u.username} can no longer sign in`)}>{u.disabled ? "Turn on" : "Turn off"}</Button>
             <Button kind="quiet" onClick={() => setAsk({ what: "drop", user: u })}>Delete</Button></>}</td></tr>); })}</tbody>
     </table></div>}
     <dl className="roles">{ROLES.map((r) => <div key={r.id}><dt>{r.label}</dt><dd>{r.what}</dd></div>)}</dl>
-    {adding && <AddUser onClose={() => setAdding(false)} onDone={(name, password) => { setAdding(false); setFresh({ name, password }); reload(); }} />}
+    {adding && <AddUser onClose={() => setAdding(false)} onDone={(name, r) => { setAdding(false); if (r.password) setFresh({ name, password: r.password }); else toast(`Invitation sent to ${r.invited}`); reload(); }} />}
     {fresh && <Dialog title={`Temporary password for ${fresh.name}`} onClose={() => setFresh(null)} foot={<Button kind="main" onClick={() => setFresh(null)}>I have copied it</Button>}>
       <p>Pass it on in a safe way. It is shown only now, and {fresh.name} has to choose a new one at the first sign-in.</p>
       <div className="secret"><code>{fresh.password}</code><Copy text={fresh.password} /></div></Dialog>}
@@ -66,16 +67,16 @@ function People({ me, adding, setAdding }: { me: string; adding: boolean; setAdd
   </>;
 }
 
-function AddUser({ onClose, onDone }: { onClose: () => void; onDone: (name: string, password: string) => void }) {
+function AddUser({ onClose, onDone }: { onClose: () => void; onDone: (name: string, r: { password?: string; invited?: string }) => void }) {
   const [username, setUsername] = useState("");
   const [role, setRole] = useState<Role>("reader");
+  const mails = useOrg()?.email;
   const [about, setAbout] = useState<Details>(NO_DETAILS);
   const [error, setError] = useState("");
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     try {
-      const r = await post<{ password: string }>("/users", { username, role, ...about });
-      onDone(username.trim(), r.password);
+      onDone(username.trim(), await post("/users", { username, role, ...about }));
     } catch (x) {
       setError((x as Error).message);
     }
@@ -83,7 +84,7 @@ function AddUser({ onClose, onDone }: { onClose: () => void; onDone: (name: stri
   return (
     <Dialog title="Add a user" onClose={onClose} foot={<><Button onClick={onClose}>Cancel</Button><Button kind="main" type="submit" form="user">Add user</Button></>}>
       <form id="user" className="stack" onSubmit={submit}>
-        <Field label="User name" help="A temporary password is created for you to pass on.">{(id) => <Input id={id} autoFocus required maxLength={120} value={username} onChange={(e) => setUsername(e.target.value)} />}</Field>
+        <Field label={mails ? "Email address or user name" : "User name"} help={mails ? "With an email address, the person gets an invitation to choose a password. Otherwise a temporary password is created for you to pass on." : "A temporary password is created for you to pass on."}>{(id) => <Input id={id} autoFocus required maxLength={120} value={username} onChange={(e) => setUsername(e.target.value)} />}</Field>
         <div className="grid"><DetailFields value={about} onChange={setAbout} /></div>
         <p className="help">These details are optional. Each person can also fill them in on their own profile.</p>
         <fieldset className="choices"><legend>Role</legend>{ROLES.map((r) => <label key={r.id}><input type="radio" name="role" checked={role === r.id} onChange={() => setRole(r.id)} /><span><strong>{r.label}</strong>{r.what}</span></label>)}</fieldset>
@@ -108,6 +109,7 @@ function SsoForm({ saved }: { saved: Sso }) {
   const text = (name: keyof Sso, label: string, help?: string, placeholder?: string) => (
     <Field label={label} help={help}>{(id) => <Input id={id} value={String(c[name] ?? "")} placeholder={placeholder} onChange={(e) => set({ [name]: e.target.value })} />}</Field>
   );
+  const org = useOrg();
   const back = (c.public_url.trim().replace(/\/+$/, "") || "https://YOUR-ADDRESS") + "/internal/sso/callback";
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -128,12 +130,12 @@ function SsoForm({ saved }: { saved: Sso }) {
         <section className="panel">
           <h2>Microsoft Entra ID (Azure AD)</h2>
           <label className="check"><input type="checkbox" checked={c.enabled} onChange={(e) => set({ enabled: e.target.checked })} />Let people sign in with their Microsoft work account</label>
-          {location.protocol !== "https:" && location.hostname !== "localhost" && <Notice tone="warn">You opened this app over plain HTTP. Microsoft only signs people in to HTTPS addresses, so turn on HTTPS first. The steps are in the README.</Notice>}
+          {!org && location.protocol !== "https:" && location.hostname !== "localhost" && <Notice tone="warn">You opened this app over plain HTTP. Microsoft only signs people in to HTTPS addresses, so turn on HTTPS first. The steps are in the README.</Notice>}
           <div className="grid">
             {text("tenant", "Directory (tenant) ID", undefined, "00000000-0000-0000-0000-000000000000")}
             {text("client_id", "Application (client) ID", undefined, "00000000-0000-0000-0000-000000000000")}
             <Field label="Client secret value">{(id) => <Input id={id} type="password" autoComplete="new-password" placeholder={c.has_secret ? "Saved. Leave empty to keep it." : ""} value={c.client_secret ?? ""} onChange={(e) => set({ client_secret: e.target.value })} />}</Field>
-            {text("public_url", "Address of this app", undefined, "https://data.example.com")}
+            {!org && text("public_url", "Address of this app", undefined, "https://data.example.com")}
           </div>
         </section>
         <section className="panel">

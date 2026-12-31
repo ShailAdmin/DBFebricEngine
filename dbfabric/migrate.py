@@ -273,7 +273,7 @@ class Runner:
     def __init__(self, store: Store, pool: Pool, finished: Callable[[int], None] | None = None):
         """`finished` is called with the run's id whenever a run ends, however it ends."""
         self.store, self.pool, self.finished = store, pool, finished
-        self.jobs = ThreadPoolExecutor(max_workers=3, thread_name_prefix="migration")
+        self.jobs = ThreadPoolExecutor(max_workers=8 if store.host else 3, thread_name_prefix="migration")
         self.lock = threading.Lock()
         self.stopping = False
         cut_short = store.all("SELECT id, tables FROM runs WHERE status IN ('queued','running')")
@@ -298,6 +298,8 @@ class Runner:
 
     def start(self, migration_id: int, actor: str | None = None, origin: str = "manual", attempt: int = 1, only: list[str] | None = None, actor_id: int | None = None) -> int:
         with self.lock:
+            if self.store.host:
+                self.store.host.may_copy()
             if self.store.one("SELECT id FROM runs WHERE migration_id=? AND status IN ('queued','running')", migration_id):
                 raise ConnectorError("This migration is already running.")
             if self.store.one("SELECT 1 FROM syncs WHERE migration_id=? AND running=1", migration_id):
@@ -330,7 +332,11 @@ class Runner:
     def _run(self, rid: int, row: dict, spec: dict, tables: list[dict]) -> None:
         source = target = None
         secrets: list[str] = []
+        host, turn = self.store.host, False
         try:
+            while host and not turn:  # the hosted service shares its capacity between organisations
+                self._check_cancel(rid)
+                turn = host.take_turn(0.5)
             self._save(rid, tables, status="running", started=time.time())
             for cid in (row["source_id"], row["target_id"]):
                 secrets += (self.store.connection(cid) or {}).get("secret_values", [])
@@ -373,7 +379,7 @@ class Runner:
                         elif state["status"] == "waiting":
                             state.update(status="failed", error=f"Not started, because {current.ref.name} failed.")
                         if target.transactional:
-                            state["written"] = 0
+                            self._give_back(state)
                     self._save(rid, tables)
             self._structure(source, target, spec, plans, tables, secrets)
             self._save(rid, tables)
@@ -387,7 +393,7 @@ class Runner:
             for t in tables:
                 if t["status"] in ("waiting", "running", "saving"):
                     if t["status"] != "waiting" and target is not None and target.transactional:
-                        t["written"] = 0
+                        self._give_back(t)
                     t["status"] = "cancelled"
                 elif t["status"] == "checking":
                     t["status"] = "done"
@@ -409,7 +415,15 @@ class Runner:
                         c.close()
                     except Exception:
                         log.debug("closing a connector failed", exc_info=True)
+            if turn:
+                host.end_turn()
             self._tell(rid)
+
+    def _give_back(self, state: dict) -> None:
+        """These rows were undone, so they do not count."""
+        if self.store.host:
+            self.store.host.spend(-state["written"])
+        state["written"] = 0
 
     def _load(self, rid: int, row: dict, source: Connector, target: Connector, spec: dict, group: list[Plan], tables: list[dict]) -> None:
         schema = spec.get("source_schema") or source.default_schema()
@@ -441,6 +455,8 @@ class Runner:
                 saved = time.monotonic()
                 for rows in self._rows(source, schema, p):
                     state["read"] += len(rows)
+                    if self.store.host:
+                        self.store.host.spend(len(rows))
                     if p.mode == "upsert":
                         w.upsert(p.ref, rows, p.keys)
                     else:
