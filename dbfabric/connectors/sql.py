@@ -403,8 +403,8 @@ class SqlConnector(Connector):
             # These drivers hand JSON over as text; the others decode it.
             decode = [i for i, n in enumerate(columns) if kinds[n] == "json"] if self.driver in ("mysql", "mariadb", "sqlite", "snowflake") else []
             for part in result.partitions(batch):
-                rows = [tuple(r) for r in part]
-                yield [_decode(r, decode) for r in rows] if decode else rows
+                rows = [_decode(tuple(r), decode) for r in part] if decode else [tuple(r) for r in part]
+                yield [_from_sqlite(r, columns, kinds) for r in rows] if self.driver == "sqlite" else rows
 
     def count(self, schema, table, filters=()) -> int:
         stmt = sa.select(sa.func.count()).select_from(self._from(schema, table))
@@ -422,7 +422,7 @@ class SqlConnector(Connector):
         if missing:
             raise ConnectorError(f"The query uses :{sorted(missing)[0]}, which is not in the parameter list.")
         with self.engine.connect() as conn:
-            if self.driver in ("postgresql", "cockroachdb", "mysql", "mariadb", "oracle"):
+            if self.driver in ("postgresql", "cockroachdb", "mysql", "mariadb"):
                 conn.execute(sa.text("SET TRANSACTION READ ONLY") if self.driver not in ("mysql", "mariadb")
                              else sa.text("START TRANSACTION READ ONLY"))
             elif self.driver == "sqlite":
@@ -620,6 +620,18 @@ class SqlWriter(Writer):
                 if seq:
                     self.conn.execute(sa.text(
                         f"select setval(cast(:s as regclass), greatest((select coalesce(max({q.quote(c.name)}), 0) from {full}), 1))"), {"s": seq})
+
+
+def _from_sqlite(row: tuple, columns: list[str], kinds: dict[str, str]) -> tuple:
+    """SQLite has no date or boolean storage, so go by the declared column type."""
+    out = list(row)
+    for i, name in enumerate(columns):
+        if out[i] is not None and kinds[name] in ("date", "datetime", "time", "boolean"):
+            try:
+                out[i] = T.coerce(out[i], kinds[name])
+            except T.ConversionError:
+                pass  # SQLite lets any value into any column; hand it over untouched
+    return tuple(out)
 
 
 def _decode(row: tuple, positions: list[int]) -> tuple:

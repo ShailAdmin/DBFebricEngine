@@ -25,7 +25,7 @@ class ConversionError(ValueError):
 
 
 def describe(t: dict) -> str:
-    kind = t["kind"]
+    kind = {"datetime": "timestamp", "datetimetz": "timestamp + zone"}.get(t["kind"], t["kind"])
     if kind == "string" and t.get("length"):
         return f"string({t['length']})"
     if kind == "decimal" and t.get("precision"):

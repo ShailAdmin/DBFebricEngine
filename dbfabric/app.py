@@ -1,0 +1,600 @@
+"""The web server: the console's own API under /internal, user endpoints under /api."""
+
+from __future__ import annotations
+
+import json
+import logging
+import sqlite3
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse, Response
+from pydantic import BaseModel, Field
+
+from . import __version__, security, serve
+from . import types as T
+from .connectors import BY_ID, ENGINES, ConnectorError, explain, open_connector, secret_names
+from .migrate import Runner, build_plans
+from .pool import Pool
+from .store import Store
+
+log = logging.getLogger("dbfabric")
+WEB = Path(__file__).parent / "static"
+COOKIE = "dbfabric_session"
+MAX_BODY = 1_000_000
+
+
+class SetupIn(BaseModel):
+    code: str
+    username: str = Field(min_length=1, max_length=60)
+    password: str = Field(min_length=10, max_length=200)
+
+
+class LoginIn(BaseModel):
+    username: str
+    password: str
+
+
+class PasswordIn(BaseModel):
+    current: str
+    new: str = Field(min_length=10, max_length=200)
+
+
+class ConnectionIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    engine: str
+    config: dict[str, Any]
+
+
+class MigrationIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    source_id: int
+    target_id: int
+    spec: dict[str, Any]
+
+
+class EndpointIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    method: str = "GET"
+    path: str
+    connection_id: int
+    enabled: bool = True
+    spec: dict[str, Any]
+
+
+class TryIn(EndpointIn):
+    values: dict[str, Any] = {}
+
+
+class SqlIn(BaseModel):
+    connection_id: int
+    sql: str
+    params: list[dict[str, Any]] = []
+
+
+class KeyIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    endpoints: list[int] | None = None
+
+
+def create_app(store: Store | None = None) -> FastAPI:
+    store = store or Store()
+    pool = Pool(store)
+    runner = Runner(store, pool)
+    throttle = security.Throttle()
+    code = security.setup_code(store)
+    if code:
+        log.warning("No account exists yet. Open the app and use setup code %s", code)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        yield
+        for r in store.all("SELECT id FROM runs WHERE status IN ('queued','running')"):
+            runner.cancel(r["id"])
+        runner.jobs.shutdown(wait=True)
+        pool.close()
+
+    app = FastAPI(title="DB Fabric Engine", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.store, app.state.pool, app.state.runner = store, pool, runner
+
+    @app.exception_handler(ConnectorError)
+    async def _connector_error(_r: Request, exc: ConnectorError):
+        return JSONResponse({"detail": str(exc)}, 400)
+
+    @app.exception_handler(RequestValidationError)
+    async def _invalid(_r: Request, exc: RequestValidationError):
+        e = exc.errors()[0]
+        return JSONResponse({"detail": f"{str(e['loc'][-1]).capitalize()}: {e['msg'].lower()}."}, 422)
+
+    @app.middleware("http")
+    async def guard(request: Request, call_next):
+        path = request.url.path
+        if int(request.headers.get("content-length") or 0) > MAX_BODY:
+            return JSONResponse({"detail": "The request is too large."}, 413)
+        if path.startswith("/internal/") and request.method not in ("GET", "HEAD") and request.headers.get("x-dbfabric") != "1":
+            return JSONResponse({"detail": "Refused: the request did not come from the console."}, 403)
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        if not path.startswith("/api/"):
+            response.headers["X-Frame-Options"] = "DENY"
+            response.headers["Referrer-Policy"] = "same-origin"
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; frame-ancestors 'none'; base-uri 'none'")
+        if path.startswith(("/internal/", "/api/")):
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
+    def user(request: Request) -> dict:
+        found = security.session_user(store, request.cookies.get(COOKIE))
+        if not found:
+            raise HTTPException(401, "Please sign in.")
+        return found
+
+    def signed_in(request: Request, token: str) -> JSONResponse:
+        r = JSONResponse({"ok": True})
+        r.set_cookie(COOKIE, token, max_age=security.SESSION_SECONDS, httponly=True, samesite="strict",
+                     secure=request.url.scheme == "https", path="/internal")
+        return r
+
+    # ---- account --------------------------------------------------------
+    @app.get("/internal/session")
+    def session(request: Request):
+        found = security.session_user(store, request.cookies.get(COOKIE))
+        return {"user": found["username"] if found else None, "setup": store.one("SELECT id FROM users LIMIT 1") is None, "version": __version__}
+
+    @app.post("/internal/setup")
+    def setup(body: SetupIn, request: Request):
+        who = f"setup {request.client.host if request.client else ''}"
+        expected = security.setup_code(store)
+        if expected is None:
+            raise HTTPException(409, "An account already exists. Sign in instead.")
+        if throttle.blocked(who):
+            raise HTTPException(429, "Too many attempts. Wait 15 minutes and try again.")
+        if not security.hmac.compare_digest(body.code.strip().encode(), expected.encode()):
+            throttle.failed(who)
+            raise HTTPException(400, "That setup code is not right. The installer printed it, and it is in the setup-code file in the data folder.")
+        uid = security.create_user(store, body.username.strip(), body.password)
+        security.setup_code(store)
+        return signed_in(request, security.open_session(store, uid))
+
+    @app.post("/internal/login")
+    def login(body: LoginIn, request: Request):
+        who = f"{request.client.host if request.client else ''} {body.username.lower()}"
+        if throttle.blocked(who):
+            raise HTTPException(429, "Too many attempts. Wait 15 minutes and try again.")
+        token = security.login(store, body.username.strip(), body.password)
+        if not token:
+            throttle.failed(who)
+            raise HTTPException(400, "The user name or password is not right.")
+        throttle.clear(who)
+        return signed_in(request, token)
+
+    @app.post("/internal/logout")
+    def logout(request: Request):
+        store.run("DELETE FROM sessions WHERE token=?", security.sha(request.cookies.get(COOKIE) or ""))
+        r = JSONResponse({"ok": True})
+        r.delete_cookie(COOKIE, path="/internal")
+        return r
+
+    @app.post("/internal/password")
+    def password(body: PasswordIn, request: Request, me: dict = Depends(user)):
+        row = store.one("SELECT * FROM users WHERE id=?", me["id"])
+        if not security.verify_password(body.current, row["password"]):
+            raise HTTPException(400, "The current password is not right.")
+        store.run("UPDATE users SET password=? WHERE id=?", security.hash_password(body.new), me["id"])
+        store.run("DELETE FROM sessions WHERE user_id=? AND token<>?", me["id"], security.sha(request.cookies[COOKIE]))
+        return {"ok": True}
+
+    # ---- connections ----------------------------------------------------
+    def public(row: dict) -> dict:
+        config = json.loads(row["config"])
+        entry = BY_ID.get(row["engine"], {"label": row["engine"], "driver": ""})
+        secrets = json.loads(store.fernet.decrypt(row["secrets"]))
+        return {"id": row["id"], "name": row["name"], "engine": row["engine"], "engine_label": entry["label"], "driver": entry["driver"],
+                "config": config, "saved_secrets": [k for k, v in secrets.items() if v], "ok": row["ok"], "message": row["message"],
+                "checked": row["checked"],
+                "place": config.get("path") or config.get("account") or config.get("project") or config.get("region") or config.get("host")}
+
+    def existing(table: str, rid: int, what: str) -> dict:
+        row = store.one(f"SELECT * FROM {table} WHERE id=?", rid)
+        if not row:
+            raise HTTPException(404, f"That {what} no longer exists.")
+        return row
+
+    def check_config(body: ConnectionIn, saved: dict | None = None) -> tuple[dict, dict]:
+        """Split form values into plain and secret. Empty secrets keep their saved value."""
+        if body.engine not in BY_ID:
+            raise HTTPException(400, "Unknown database type.")
+        hidden = secret_names(body.engine)
+        old = json.loads(store.fernet.decrypt(saved["secrets"])) if saved and saved["engine"] == body.engine else {}
+        if old and any(json.loads(saved["config"]).get(k) != body.config.get(k) for k in ("host", "port", "endpoint_url", "account")):
+            old = {}  # never send a stored password to a different server
+        plain, secret = {}, {}
+        for f in BY_ID[body.engine]["fields"]:
+            v = body.config.get(f["name"])
+            v = v.strip() if isinstance(v, str) and f["type"] != "password" else v
+            if f["name"] in hidden:
+                v = v or old.get(f["name"])
+                if v:
+                    secret[f["name"]] = v
+                continue
+            if f.get("required") and v in (None, ""):
+                raise HTTPException(400, f"{f['label']} is required.")
+            if v not in (None, ""):
+                if f["type"] == "number":
+                    try:
+                        v = int(v)
+                    except (TypeError, ValueError):
+                        raise HTTPException(400, f"{f['label']} has to be a number.") from None
+                plain[f["name"]] = v
+        return plain, secret
+
+    def probe(engine: str, config: dict, secrets: list) -> tuple[bool, str]:
+        conn = None
+        try:
+            conn = open_connector(engine, config, "job")
+            return True, conn.version()
+        except Exception as exc:
+            return False, explain(exc, secrets)
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    log.debug("close failed", exc_info=True)
+
+    @app.get("/internal/engines")
+    def engines(_: dict = Depends(user)):
+        return ENGINES
+
+    @app.get("/internal/connections")
+    def connections(_: dict = Depends(user)):
+        return [public(r) for r in store.all("SELECT * FROM connections ORDER BY name COLLATE NOCASE")]
+
+    @app.post("/internal/connections/test")
+    def test_connection(body: ConnectionIn, id: int | None = None, _: dict = Depends(user)):
+        plain, secret = check_config(body, existing("connections", id, "connection") if id else None)
+        ok, message = probe(body.engine, {**plain, **secret}, list(secret.values()))
+        return {"ok": ok, "message": message}
+
+    def save_connection(body: ConnectionIn, cid: int | None) -> dict:
+        saved = existing("connections", cid, "connection") if cid else None
+        plain, secret = check_config(body, saved)
+        ok, message = probe(body.engine, {**plain, **secret}, list(secret.values()))
+        now = time.time()
+        values = (body.name.strip(), body.engine, json.dumps(plain), store.seal(secret), now, now, int(ok), message)
+        try:
+            if cid:
+                store.run("UPDATE connections SET name=?, engine=?, config=?, secrets=?, updated=?, checked=?, ok=?, message=? WHERE id=?", *values, cid)
+                pool.drop(cid)
+            else:
+                cid = store.run("INSERT INTO connections(name, engine, config, secrets, updated, checked, ok, message, created) VALUES (?,?,?,?,?,?,?,?,?)", *values, now)
+        except sqlite3.IntegrityError:
+            raise HTTPException(409, f"Another connection is already called “{body.name}”.") from None
+        return public(existing("connections", cid, "connection"))
+
+    @app.post("/internal/connections")
+    def add_connection(body: ConnectionIn, _: dict = Depends(user)):
+        return save_connection(body, None)
+
+    @app.put("/internal/connections/{cid}")
+    def edit_connection(cid: int, body: ConnectionIn, _: dict = Depends(user)):
+        return save_connection(body, cid)
+
+    @app.post("/internal/connections/{cid}/check")
+    def recheck(cid: int, _: dict = Depends(user)):
+        existing("connections", cid, "connection")
+        row = store.connection(cid)
+        ok, message = probe(row["engine"], row["config"], row["secret_values"])
+        store.run("UPDATE connections SET checked=?, ok=?, message=? WHERE id=?", time.time(), int(ok), message, cid)
+        return public(existing("connections", cid, "connection"))
+
+    @app.delete("/internal/connections/{cid}")
+    def drop_connection(cid: int, _: dict = Depends(user)):
+        existing("connections", cid, "connection")
+        used = [r["name"] for r in store.all("SELECT name FROM migrations WHERE source_id=? OR target_id=?", cid, cid)]
+        used += [r["name"] for r in store.all("SELECT name FROM endpoints WHERE connection_id=?", cid)]
+        if used:
+            raise HTTPException(409, f"Still used by {', '.join(used[:5])}. Delete or change those first.")
+        store.run("DELETE FROM connections WHERE id=?", cid)
+        pool.drop(cid)
+        return {"ok": True}
+
+    def reach(cid: int, fn):
+        """Call the database and turn driver errors into readable ones."""
+        row = store.connection(cid)
+        try:
+            return fn(pool.get(cid))
+        except (ConnectorError, HTTPException, serve.RequestError):
+            raise
+        except Exception as exc:
+            raise HTTPException(502, explain(exc, row["secret_values"] if row else [])) from None
+
+    @app.get("/internal/connections/{cid}/schemas")
+    def schemas(cid: int, _: dict = Depends(user)):
+        return reach(cid, lambda c: {"schemas": c.schemas(), "default": c.default_schema(), "sql": c.supports_sql, "sort": c.can_sort,
+                                     "transactional": c.transactional})
+
+    @app.get("/internal/connections/{cid}/tables")
+    def tables(cid: int, schema: str | None = None, _: dict = Depends(user)):
+        return reach(cid, lambda c: c.tables(schema or c.default_schema()))
+
+    @app.get("/internal/connections/{cid}/columns")
+    def columns(cid: int, table: str, schema: str | None = None, _: dict = Depends(user)):
+        return reach(cid, lambda c: [x.as_dict() for x in c.columns(schema or c.default_schema(), table, fresh=True)])
+
+    @app.get("/internal/connections/{cid}/rows")
+    def rows(cid: int, table: str, schema: str | None = None, _: dict = Depends(user)):
+        def look(c):
+            space = schema or c.default_schema()
+            names = [x.name for x in c.columns(space, table)]
+            data = [r for part in c.read(space, table, names, limit=20) for r in part]
+            return {"columns": names, "rows": [[None if v is None else T.to_text(v)[:200] for v in r] for r in data]}
+        return reach(cid, look)
+
+    # ---- migrations -----------------------------------------------------
+    def last_run(mid: int) -> dict | None:
+        return store.one("SELECT id, status, created, started, finished, error FROM runs WHERE migration_id=? ORDER BY id DESC LIMIT 1", mid)
+
+    @app.get("/internal/migrations")
+    def migrations(_: dict = Depends(user)):
+        out = store.all("SELECT m.*, s.name AS source, t.name AS target FROM migrations m JOIN connections s ON s.id=m.source_id "
+                        "JOIN connections t ON t.id=m.target_id ORDER BY m.name COLLATE NOCASE")
+        for m in out:
+            m["tables"] = len(json.loads(m.pop("spec")).get("tables") or [])
+            m["last_run"] = last_run(m["id"])
+        return out
+
+    @app.get("/internal/migrations/{mid}")
+    def migration(mid: int, _: dict = Depends(user)):
+        m = existing("migrations", mid, "migration")
+        m["spec"] = json.loads(m["spec"])
+        m["last_run"] = last_run(mid)
+        return m
+
+    def save_migration(body: MigrationIn, mid: int | None) -> dict:
+        for cid in (body.source_id, body.target_id):
+            existing("connections", cid, "connection")
+        if not body.spec.get("tables"):
+            raise HTTPException(400, "Pick at least one table to move.")
+        now = time.time()
+        values = (body.name.strip(), body.source_id, body.target_id, json.dumps(body.spec), now)
+        try:
+            if mid:
+                existing("migrations", mid, "migration")
+                store.run("UPDATE migrations SET name=?, source_id=?, target_id=?, spec=?, updated=? WHERE id=?", *values, mid)
+            else:
+                mid = store.run("INSERT INTO migrations(name, source_id, target_id, spec, updated, created) VALUES (?,?,?,?,?,?)", *values, now)
+        except sqlite3.IntegrityError:
+            raise HTTPException(409, f"Another migration is already called “{body.name}”.") from None
+        return migration(mid)
+
+    @app.post("/internal/migrations")
+    def add_migration(body: MigrationIn, _: dict = Depends(user)):
+        return save_migration(body, None)
+
+    @app.put("/internal/migrations/{mid}")
+    def edit_migration(mid: int, body: MigrationIn, _: dict = Depends(user)):
+        return save_migration(body, mid)
+
+    @app.delete("/internal/migrations/{mid}")
+    def drop_migration(mid: int, _: dict = Depends(user)):
+        if store.one("SELECT id FROM runs WHERE migration_id=? AND status IN ('queued','running')", mid):
+            raise HTTPException(409, "This migration is running. Stop it first.")
+        store.run("DELETE FROM migrations WHERE id=?", mid)
+        return {"ok": True}
+
+    @app.post("/internal/migrations/check")
+    def check_migration(body: MigrationIn, _: dict = Depends(user)):
+        def look(source):
+            return reach(body.target_id, lambda target: build_plans(source, target, body.spec, body.source_id == body.target_id))
+        plans = reach(body.source_id, look)
+        return [{"source": p.source, "target": p.ref.name, "creates": p.creates, "mode": p.mode, "columns": len(p.ref.columns),
+                 "problems": p.problems, "warnings": p.warnings} for p in plans]
+
+    @app.post("/internal/migrations/{mid}/run")
+    def run_migration(mid: int, _: dict = Depends(user)):
+        existing("migrations", mid, "migration")
+        return {"id": runner.start(mid)}
+
+    @app.get("/internal/migrations/{mid}/runs")
+    def runs(mid: int, _: dict = Depends(user)):
+        out = store.all("SELECT * FROM runs WHERE migration_id=? ORDER BY id DESC LIMIT 50", mid)
+        for r in out:
+            r["tables"] = json.loads(r["tables"])
+        return out
+
+    @app.post("/internal/runs/{rid}/stop")
+    def stop_run(rid: int, _: dict = Depends(user)):
+        runner.cancel(rid)
+        return {"ok": True}
+
+    # ---- endpoints ------------------------------------------------------
+    routes: dict[str, Any] = {"router": None}
+
+    def router() -> serve.Router:
+        if routes["router"] is None:
+            rows = store.all("SELECT * FROM endpoints WHERE enabled=1")
+            for r in rows:
+                r["spec"] = json.loads(r["spec"])
+            routes["router"] = serve.Router(rows)
+        return routes["router"]
+
+    @app.get("/internal/endpoints")
+    def endpoints(_: dict = Depends(user)):
+        day = time.time() - 86400
+        out = store.all("SELECT e.id, e.name, e.method, e.path, e.enabled, e.connection_id, e.spec, c.name AS connection, "
+                        "(SELECT count(*) FROM calls k WHERE k.endpoint_id=e.id AND k.at>?) AS calls, "
+                        "(SELECT count(*) FROM calls k WHERE k.endpoint_id=e.id AND k.at>? AND k.status>=500) AS errors "
+                        "FROM endpoints e JOIN connections c ON c.id=e.connection_id ORDER BY e.path, e.method", day, day)
+        for e in out:
+            spec = json.loads(e.pop("spec"))
+            e["public"] = bool(spec.get("public"))
+            e["reads"] = "SQL query" if spec.get("mode") == "sql" else spec.get("table")
+        return out
+
+    @app.get("/internal/endpoints/{eid}")
+    def endpoint(eid: int, _: dict = Depends(user)):
+        e = existing("endpoints", eid, "endpoint")
+        e["spec"] = json.loads(e["spec"])
+        return e
+
+    def save_endpoint(body: EndpointIn, eid: int | None) -> dict:
+        existing("connections", body.connection_id, "connection")
+        serve.check(body.method, body.path, body.spec)
+        for other in store.all("SELECT id, name, method, path FROM endpoints"):
+            if other["id"] != eid and other["method"] == body.method and serve.shape(other["path"]) == serve.shape(body.path):
+                raise HTTPException(409, f"“{other['name']}” already answers {body.method} {other['path']}.")
+        now = time.time()
+        values = (body.name.strip(), body.method, body.path, body.connection_id, int(body.enabled), json.dumps(body.spec), now)
+        if eid:
+            existing("endpoints", eid, "endpoint")
+            store.run("UPDATE endpoints SET name=?, method=?, path=?, connection_id=?, enabled=?, spec=?, updated=? WHERE id=?", *values, eid)
+        else:
+            eid = store.run("INSERT INTO endpoints(name, method, path, connection_id, enabled, spec, updated, created) VALUES (?,?,?,?,?,?,?,?)", *values, now)
+        routes["router"] = None
+        return endpoint(eid)
+
+    @app.post("/internal/endpoints")
+    def add_endpoint(body: EndpointIn, _: dict = Depends(user)):
+        return save_endpoint(body, None)
+
+    @app.put("/internal/endpoints/{eid}")
+    def edit_endpoint(eid: int, body: EndpointIn, _: dict = Depends(user)):
+        return save_endpoint(body, eid)
+
+    @app.delete("/internal/endpoints/{eid}")
+    def drop_endpoint(eid: int, _: dict = Depends(user)):
+        store.run("DELETE FROM endpoints WHERE id=?", eid)
+        routes["router"] = None
+        return {"ok": True}
+
+    @app.post("/internal/endpoints/try")
+    def try_endpoint(body: TryIn, _: dict = Depends(user)):
+        serve.check(body.method, body.path, body.spec)
+        begun = time.perf_counter()
+        try:
+            result, count = reach(body.connection_id, lambda c: serve.execute(c, body.spec, body.values))
+            status, payload = 200, result
+        except serve.RequestError as exc:
+            status, payload, count = exc.status, {"error": str(exc)}, 0
+        return Response(serve.dumps({"status": status, "ms": round((time.perf_counter() - begun) * 1000, 1), "count": count, "body": payload}),
+                        media_type="application/json")
+
+    @app.post("/internal/endpoints/sql-columns")
+    def sql_columns(body: SqlIn, _: dict = Depends(user)):
+        """The column names a query returns, so they can be renamed in the payload."""
+        params = {p["name"]: (p.get("type") or "text", None) for p in body.params}
+        return reach(body.connection_id, lambda c: c.query(body.sql, params, 1, 0)[0])
+
+    @app.get("/internal/endpoints/{eid}/calls")
+    def calls(eid: int, _: dict = Depends(user)):
+        return store.all("SELECT at, status, ms, rows, key_name, client, error FROM calls WHERE endpoint_id=? ORDER BY id DESC LIMIT 50", eid)
+
+    # ---- API keys -------------------------------------------------------
+    @app.get("/internal/keys")
+    def keys(_: dict = Depends(user)):
+        out = store.all("SELECT id, name, prefix, endpoints, created, last_used FROM api_keys ORDER BY id DESC")
+        for k in out:
+            k["endpoints"] = json.loads(k["endpoints"]) if k["endpoints"] else None
+        return out
+
+    @app.post("/internal/keys")
+    def add_key(body: KeyIn, _: dict = Depends(user)):
+        if body.endpoints is not None and not body.endpoints:
+            raise HTTPException(400, "Pick at least one endpoint for this key.")
+        key, prefix, digest = security.new_api_key()
+        kid = store.run("INSERT INTO api_keys(name, prefix, hash, endpoints, created) VALUES (?,?,?,?,?)", body.name.strip(), prefix, digest,
+                        json.dumps(body.endpoints) if body.endpoints is not None else None, time.time())
+        return {"id": kid, "key": key}
+
+    @app.delete("/internal/keys/{kid}")
+    def drop_key(kid: int, _: dict = Depends(user)):
+        store.run("DELETE FROM api_keys WHERE id=?", kid)
+        return {"ok": True}
+
+    # ---- the public API -------------------------------------------------
+    def reply(status: int, body: Any) -> Response:
+        return Response(serve.dumps(body), status, media_type="application/json")
+
+    def key_for(request: Request) -> dict | None:
+        given = request.headers.get("x-api-key") or ""
+        auth = request.headers.get("authorization") or ""
+        if not given and auth.lower().startswith("bearer "):
+            given = auth[7:].strip()
+        return store.one("SELECT * FROM api_keys WHERE hash=?", security.sha(given)) if given else None
+
+    def answer(request: Request, e: dict, given: dict) -> Response:
+        begun = time.perf_counter()
+        client = request.client.host if request.client else ""
+        key = key_for(request)
+        count, error = None, None
+        try:
+            if not e["spec"].get("public"):
+                if key is None:
+                    raise serve.RequestError("Send a valid API key in the X-API-Key header.", 401)
+                allowed = json.loads(key["endpoints"]) if key["endpoints"] else None
+                if allowed is not None and e["id"] not in allowed:
+                    raise serve.RequestError("This API key is not allowed to call this endpoint.", 403)
+            body, count = serve.execute(pool.get(e["connection_id"]), e["spec"], given)
+            status, response = 200, reply(200, body)
+        except serve.RequestError as exc:
+            status, error = exc.status, str(exc)
+            response = reply(status, {"error": error})
+        except Exception as exc:
+            # The caller gets no database details. They are in the call log.
+            row = store.connection(e["connection_id"])
+            status, error = 502, explain(exc, row["secret_values"] if row else [])
+            response = reply(status, {"error": "The database behind this endpoint could not answer."})
+        store.log_call(e["id"], status, (time.perf_counter() - begun) * 1000, count, key["name"] if key else None, client, error)
+        if key and (key["last_used"] or 0) < time.time() - 60:
+            store.run("UPDATE api_keys SET last_used=? WHERE id=?", time.time(), key["id"])
+        return response
+
+    @app.api_route("/api/{path:path}", methods=["GET", "POST"])
+    async def public_api(path: str, request: Request):
+        e, in_path, known = await run_in_threadpool(lambda: router().find(request.method, "/" + path))
+        if e is None:
+            return reply(405 if known else 404, {"error": "This path does not accept that method." if known else "There is no endpoint at this path."})
+        given: dict[str, Any] = dict(request.query_params)
+        if request.method == "POST":
+            raw = b""
+            async for part in request.stream():
+                raw += part
+                if len(raw) > MAX_BODY:
+                    return reply(413, {"error": "The request body is too large."})
+            if raw.strip():
+                try:
+                    body = json.loads(raw)
+                except ValueError:
+                    return reply(400, {"error": "The request body is not valid JSON."})
+                if not isinstance(body, dict):
+                    return reply(400, {"error": "The request body has to be a JSON object."})
+                given.update(body)
+        given.update(in_path)
+        return await run_in_threadpool(answer, request, e, given)
+
+    @app.get("/health")
+    def health():
+        store.one("SELECT 1")
+        return {"status": "ok"}
+
+    # ---- the console ----------------------------------------------------
+    @app.get("/{path:path}")
+    def console(path: str):
+        if path.startswith("internal/"):
+            raise HTTPException(404, "Not found.")
+        file = (WEB / path).resolve()
+        if path and file.is_relative_to(WEB.resolve()) and file.is_file():
+            headers = {"Cache-Control": "public, max-age=31536000, immutable"} if path.startswith("assets/") else {}
+            return FileResponse(file, headers=headers)
+        if not (WEB / "index.html").exists():
+            return Response("The web console has not been built. Run: cd web && npm ci && npm run build", 503)
+        return FileResponse(WEB / "index.html", headers={"Cache-Control": "no-cache"})
+
+    return app

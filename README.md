@@ -1,0 +1,88 @@
+# DB Fabric Engine
+
+A self-hosted web app for a Linux VM that does two things:
+
+1. **Migrations.** Copy data between databases, including between different engines. You choose the tables, the columns, the target names and types, and which rows.
+2. **API endpoints.** Define a URL such as `GET /api/customers/{id}`. When an application calls it, the app reads the chosen database and answers with the JSON payload you designed.
+
+## Databases
+
+| Where | Supported |
+| --- | --- |
+| Your own servers | PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, MongoDB, Cassandra, CockroachDB |
+| Amazon Web Services | RDS (PostgreSQL, MySQL, MariaDB, SQL Server, Oracle), Aurora (PostgreSQL, MySQL), Redshift*, DynamoDB, DocumentDB |
+| Microsoft Azure | Azure SQL, Database for PostgreSQL, Database for MySQL, Cosmos DB for MongoDB |
+| Google Cloud | Cloud SQL (PostgreSQL, MySQL, SQL Server), AlloyDB, BigQuery* |
+| Others | Snowflake*, MongoDB Atlas, Oracle Autonomous Database, Supabase, Neon |
+
+The automated tests run against real PostgreSQL, MySQL, MariaDB, SQL Server, Oracle, SQLite, MongoDB, Cassandra, CockroachDB and DynamoDB Local servers. Managed services use the same connectors but have not been tested against each provider. Connectors marked * have not been run against the live service at all, so try them on test data first.
+
+## Install on a Linux VM
+
+You need Ubuntu 22.04 or later or Debian 12 or later, with 1 GB of memory and internet access for the install. The installer also handles RHEL 9 style systems, but it has not been tested there.
+
+```bash
+git clone https://github.com/ShailAdmin/DBFebricEngine.git
+cd DBFebricEngine
+sudo deploy/install.sh
+```
+
+The installer prints the address and a setup code. Open the address, enter the code, and create your account. Allow port 8080 in the VM's firewall or security group, only from addresses you trust.
+
+- Change the port: `sudo deploy/install.sh --port 9000`
+- Update: `git pull && sudo deploy/install.sh`. Your settings are kept.
+- Logs: `journalctl -u dbfabric -f`
+- Forgotten password: `sudo -u dbfabric sh -c 'cd /opt/dbfabric && DBFABRIC_DATA=/var/lib/dbfabric venv/bin/python -m dbfabric reset-password NAME'`
+
+### Turn on HTTPS
+
+Passwords and API keys travel in the clear over plain HTTP. Point a domain name at the VM, then:
+
+```bash
+sudo apt install nginx certbot python3-certbot-nginx
+sudo cp deploy/nginx.conf /etc/nginx/conf.d/dbfabric.conf   # then change the server name in it
+sudo deploy/install.sh --host 127.0.0.1                     # only nginx can reach the app now
+sudo certbot --nginx -d data.example.com
+```
+
+### Back up
+
+Everything the app stores is in `/var/lib/dbfabric`. Back up the whole folder and keep the copy safe: `secret.key` unlocks the saved database passwords.
+
+## How migrations behave
+
+- A table that does not exist in the target is created with matching column types and its primary key. Indexes, foreign keys, defaults, triggers and views are not copied.
+- Rows already in the target can be kept, replaced, or updated by key.
+- Each table is saved in one transaction, so a failed or stopped run leaves it as it was. Tables linked by foreign keys are saved together, parents first. DynamoDB, MongoDB, Cassandra and BigQuery have no such transactions, so rows written before a failure stay there.
+- A value that does not fit its new column stops that table with a message naming the row and column. Nothing is cut short silently.
+- Times with a zone are converted to UTC when the target has no zone type. SQLite and MongoDB have their own limits on decimals: SQLite stores them as floating point, MongoDB keeps 34 digits.
+- Oracle treats empty text as no value, so empty strings arrive as NULL there.
+- Redshift results are read into memory first by its driver. Use a row condition to copy very large Redshift tables in parts.
+- DynamoDB and MongoDB have no fixed columns. The app looks at the first 200 records to list them.
+
+## How endpoints behave
+
+- Callers send an API key in `X-API-Key` or as `Authorization: Bearer`. An endpoint can also be made public.
+- Endpoints only read. SQL queries are limited to one SELECT, but give the app a database user with read-only rights as well for any connection used only for APIs.
+- Lists are paged with `?limit=` and `?offset=`. Queries stop after 30 seconds.
+- Filters on DynamoDB and Cassandra are fast when they match the partition key. Other filters read the whole table.
+
+Example payload template:
+
+```json
+{ "status": "success", "count": "{{count}}", "data": "{{data}}" }
+```
+
+## Develop
+
+```bash
+python3 -m venv venv && . venv/bin/activate && pip install -r requirements-dev.txt
+python -m dbfabric serve            # http://127.0.0.1:8080, data in ./data
+cd web && npm ci && npm run dev     # live-reloading console
+npm run build                       # writes dbfabric/static, which is committed
+
+pytest tests/test_app.py            # needs no databases
+tests/databases.sh up && DBFABRIC_LIVE=1 pytest tests -n 6
+```
+
+To add a service that speaks an existing protocol, add an entry to `dbfabric/connectors/catalog.py`. For a new protocol, add a class that implements `Connector` from `dbfabric/connectors/base.py`.

@@ -7,6 +7,7 @@ from decimal import Decimal
 import pytest
 import sqlalchemy as sa
 
+from dbfabric import serve
 from dbfabric.connectors import Filter
 
 ENGINES = ["cockroachdb", "mysql", "mariadb", "mssql", "oracle", "sqlite", "mongodb", "cassandra", "dynamodb"]
@@ -122,3 +123,33 @@ def test_bulk(pair):
     assert run["status"] == "done", "\n".join([str(run["error"])] + [str(t) for t in run["tables"]])
     assert other.count(None, n["bulk"]) == count
     print(f"{engine}: {count / (run['finished'] - run['started']):.0f} rows/s")
+
+
+@pytest.mark.parametrize("pair", ENGINES, indirect=True, ids=str)
+def test_endpoints(pair):
+    """The same endpoint definition answers the same way on every engine."""
+    lab, engine, pg, other, n = pair
+    seed(pg, "api_" + engine)
+    drop(other, None, "api_" + engine)
+    run = lab.migrate("pg", engine, [{"source": "api_" + engine}])
+    assert run["status"] == "done", run["tables"]
+    table = "api_" + engine
+    spec = {"table": table, "fields": [{"column": "id"}, {"column": "code", "name": "info.code"}, {"column": "doc"}, {"column": "seen"}],
+            "params": [{"name": "id", "type": "integer"}, {"name": "since", "type": "date"}], "limit": 10,
+            "filters": [{"column": "id", "op": "eq", "param": "id"}, {"column": "born", "op": "gte", "param": "since"}],
+            "payload": {"total": "{{total}}", "rows": "{{data}}"}}
+    body, _ = serve.execute(other, spec, {"id": "1"})
+    assert body["total"] == 1 and body["rows"][0]["info"]["code"] == "A-1"
+    assert b"2024-07-01T07:00:00" in serve.dumps(body)
+    assert serve.execute(other, spec, {"since": "1999-01-01"})[0]["total"] == 2
+    assert serve.execute(other, spec, {})[0]["total"] == 4
+    if not other.supports_sql:
+        return
+    where = f"{other._schema(None)}.{table}" if engine != "sqlite" else table
+    sql = {"mode": "sql", "sql": f"select id, code from {where} where (:code is null or code = :code) and id < :top order by id",
+           "params": [{"name": "code", "type": "text"}, {"name": "top", "type": "integer", "default": "100"}], "limit": 2, "payload": {"more": "{{has_more}}", "rows": "{{data}}"}}
+    for _ in range(2):  # the pooled connection has to be reusable afterwards
+        first = serve.execute(other, sql, {})[0]
+        assert first["more"] is True and [int(r["id"]) for r in first["rows"]] == [1, 2]
+        assert [r["code"] for r in serve.execute(other, sql, {"code": "nulls"})[0]["rows"]] == ["nulls"]
+        assert [int(r["id"]) for r in serve.execute(other, sql, {"offset": "2"})[0]["rows"]] == [3]
