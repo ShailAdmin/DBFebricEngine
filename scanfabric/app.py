@@ -64,6 +64,7 @@ class PlatformIn(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     config: dict[str, str | bool | None]
     secrets: dict[str, str] = {}
+    id: int | None = None  # when testing a change: whose saved secrets to use
 
 
 class ScheduleIn(BaseModel):
@@ -515,9 +516,12 @@ def create_app(store: Store | None = None, clock: bool = True) -> FastAPI:
     def accounts(tid: int, me: dict = Depends(reader)):
         """How each account of a platform stands, the worst first."""
         platform(tid, me)
+        last = store.one("SELECT notes FROM scans WHERE target_id=? AND status IN ('done','failed') ORDER BY id DESC LIMIT 1", tid)
+        why = {n["account"]: n for n in json.loads(last["notes"])} if last else {}
         rows = store.all("SELECT account, max(account_name) AS name FROM results WHERE target_id=? GROUP BY account", tid)
-        out = [{"id": r["account"], "name": r["name"], **summary(store, me["org_id"], tid, r["account"])} for r in rows]
-        return sorted(out, key=lambda a: (-a["levels"]["critical"], -a["levels"]["high"], a["name"].lower()))
+        out = [{"id": r["account"], "name": r["name"], "why": why.pop(r["account"], {}).get("text", ""), **summary(store, me["org_id"], tid, r["account"])} for r in rows]
+        out += [{"id": n["account"], "name": n["name"], "why": n["text"], "score": None, "levels": dict.fromkeys(SEVERITIES, 0)} for n in why.values()]
+        return sorted(out, key=lambda a: (not a["why"], -a["levels"]["critical"], -a["levels"]["high"], a["name"].lower()))
 
     @app.get("/internal/connect")
     def connect_help(request: Request, me: dict = Depends(maintainer)):
@@ -537,7 +541,11 @@ def create_app(store: Store | None = None, clock: bool = True) -> FastAPI:
             if not who:  # AWS refuses a role that nobody may use, so there is nothing useful to download
                 raise HTTPException(409, "This server has no AWS role yet, so the template would not say who may use the role. The page for connecting AWS shows how to add one.")
             principal = who["arn"]
-        return Response(aws.template(principal, me["org"]["external_id"], whole), media_type="application/yaml", headers={"Content-Disposition": f'attachment; filename="scan-{"organisation" if whole else "role"}.yaml"'})
+        at = ""
+        if whole:  # when the management account is connected already, the root can be filled in
+            for t in store.all("SELECT * FROM targets WHERE org_id=? AND kind='aws' ORDER BY id DESC LIMIT 3", me["org_id"]):
+                at = at or aws.root(json.loads(t["config"]), store.unseal(t["secrets"]), me["org"]["external_id"])
+        return Response(aws.template(principal, me["org"]["external_id"], whole, at), media_type="application/yaml", headers={"Content-Disposition": f'attachment; filename="scan-{"organisation" if whole else "role"}.yaml"'})
 
     def looked_at(body: PlatformIn, me: dict, old: dict | None = None) -> tuple[dict, dict, dict]:
         m, own = providers.module(body.kind), me["org"]["plan"] == plans.OWN
@@ -553,7 +561,10 @@ def create_app(store: Store | None = None, clock: bool = True) -> FastAPI:
 
     @app.post("/internal/platforms/test")
     def try_platform(body: PlatformIn, me: dict = Depends(maintainer)):
-        return looked_at(body, me)[2]
+        old = platform(body.id, me) if body.id else None
+        if old and old["kind"] != body.kind:
+            raise HTTPException(400, "Connect it as a new platform instead.")
+        return looked_at(body, me, old)[2]
 
     @app.post("/internal/platforms")
     def add_platform(body: PlatformIn, me: dict = Depends(maintainer)):

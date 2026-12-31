@@ -129,11 +129,13 @@ def who(session: boto3.Session) -> dict:
 def server_identity() -> dict | None:
     """The role or user this server works as, for the trust policy in a customer's account."""
     try:
-        me = who(_session())
+        session = _session()
+        me = who(session)
+        on_aws = session.get_credentials().method in ("iam-role", "container-role")
     except (BotoCoreError, ClientError):
         return None
     arn = re.sub(r":sts::(\d+):assumed-role/([^/]+)/.*", r":iam::\1:role/\2", me["Arn"])
-    return {"account": me["Account"], "arn": arn}
+    return {"account": me["Account"], "arn": arn, "on_aws": on_aws}
 
 
 def enter(config: dict, secrets: dict, external_id: str) -> tuple[boto3.Session, boto3.Session]:
@@ -164,21 +166,41 @@ def test(config: dict, secrets: dict, external_id: str, own: bool) -> dict:
         every = members(first, me["Account"], config, True)
         accounts, out = kept(every, config, "account")
 
-        def closed(a: dict) -> bool:
+        def closed(a: dict) -> str:
             if a["id"] == me["Account"]:
-                return False
+                return ""
             try:
                 who(assume(base, a["id"], config["role"], external_id))
-            except (ClientError, BotoCoreError):
-                return True
-            return False
+            except (ClientError, BotoCoreError) as exc:
+                return refused(exc, config["role"])
+            return ""
         with ThreadPoolExecutor(8) as pool:  # an organisation can have hundreds of accounts
-            left = [a["id"] for a, shut in zip(accounts, pool.map(closed, accounts)) if shut]
+            left = [a | {"why": why} for a, why in zip(accounts, pool.map(closed, accounts)) if why]
         return {"accounts": accounts, "unreachable": left, "left_out": out}
     except ClientError as exc:
         raise Problem(_reason(exc)) from None
     except BotoCoreError as exc:
         raise Problem("This server has no AWS role or key of its own. Attach a role to the server, or use an access key." if "credentials" in str(exc).lower() else f"AWS could not be reached: {str(exc)[:200]}") from None
+
+
+def refused(exc: Exception, role: str) -> str:
+    """Why a role in a member account did not let this service in. AWS does not say whether the role exists."""
+    text = exc.response["Error"].get("Message", "") if isinstance(exc, ClientError) else str(exc)
+    if "no identity-based policy allows" in text:
+        return f"The role or user of this service may not call sts:AssumeRole on the role {role}. Add that permission to it."
+    if "service control policy" in text:
+        return "A policy of the organisation forbids getting into this account."
+    if isinstance(exc, ClientError) and exc.response["Error"].get("Code") in DENIED:
+        return f"The role {role} is missing in this account, or does not trust this service. The stack for the whole organisation creates it."
+    return f"AWS said: {text[:200]}"
+
+
+def root(config: dict, secrets: dict, external_id: str) -> str:
+    """The ID of the root of the organisation, or nothing when it cannot be asked."""
+    try:
+        return _client(enter(config, secrets, external_id)[1], "organizations", HOME).list_roots()["Roots"][0]["Id"]
+    except (ClientError, BotoCoreError, LookupError):
+        return ""
 
 
 def _reason(exc: ClientError) -> str:
@@ -223,7 +245,7 @@ def members(first: boto3.Session, own: str, config: dict, every: bool = False) -
     return found if every else kept(found, config, "account")[0]
 
 
-def template(principal: str, external_id: str, whole: bool = False) -> str:
+def template(principal: str, external_id: str, whole: bool = False, at: str = "") -> str:
     """CloudFormation that lets this service in. For an organisation it also puts the role into every member account."""
     folder = Path(__file__).parent
     role = (folder / "role.yaml").read_text().replace("@@PRINCIPAL@@", principal).replace("@@EXTERNAL@@", external_id).replace("@@EXTRA@@", "\n".join(f"                  - {a}" for a in EXTRA))
@@ -231,7 +253,7 @@ def template(principal: str, external_id: str, whole: bool = False) -> str:
         return role
     start, rest = role.split("Resources:\n")
     inside, outputs = rest.split("Outputs:\n")
-    more = (folder / "organisation.yaml").read_text().replace("@@ROLE@@", "\n".join(" " * 8 + line if line else "" for line in role.splitlines()))
+    more = (folder / "organisation.yaml").read_text().replace("@@ROOT@@", f'    Default: "{at}"\n' if at else "").replace("@@ROLE@@", "\n".join(" " * 8 + line if line else "" for line in role.splitlines()))
     parameter, stack_set = more.split("Resources:\n", 1)
     return start + parameter + "Resources:\n" + inside + stack_set + "Outputs:\n" + outputs
 
@@ -372,10 +394,12 @@ def places(config: dict, secrets: dict, external_id: str, own: bool, limit: int 
             opted = [r["RegionName"] for r in _client(session, "ec2", HOME).describe_regions()["Regions"]]
         except (ClientError, BotoCoreError) as exc:
             if isinstance(exc, ClientError) and exc.operation_name == "AssumeRole":
-                raise Problem(f"The role {config['role']} is missing in this account, or does not trust this service.") from None
+                raise Problem(refused(exc, config["role"])) from None
             raise Problem(str(words(exc))) from None
         chosen = [r for r in config["regions"].split(", ") if r]
         regions = [r for r in opted if not chosen or r in chosen]
+        if not regions:
+            raise Problem(f"None of the chosen regions ({config['regions']}) is turned on in this account.")
         usable = [r for r in regions if not _closed(session, r)]
         scopes = ("account", "organization") if a["id"] == me and config["whole"] else ("account",)
         whole = AwsPlace(session, a["id"], a["name"], "global", scopes, usable)

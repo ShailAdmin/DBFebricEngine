@@ -12,6 +12,7 @@ from moto import mock_aws
 from scanlab import ScanLab
 
 from scanfabric import aws
+from scanfabric import engine as engine_module
 from scanfabric.checks import of
 from scanfabric.checks.policy import full_admin, public
 from scanfabric.providers import Failed, Problem
@@ -90,13 +91,13 @@ def test_accounts_of_an_organisation(cloud, monkeypatch):
     config, secrets = aws.clean({"auth": "server", "whole": True, "leave_out": ids["Old"]}, {}, True)
     got = aws.test(config, secrets, "ext-1", True)
     assert {a["id"] for a in got["accounts"]} == {"123456789012", ids["Payments"], ids["Data"]}
-    assert got["unreachable"] == [ids["Data"]] and [a["name"] for a in got["left_out"]] == ["Old"]
+    assert [a["name"] for a in got["unreachable"]] == ["Data"] and "missing in this account" in got["unreachable"][0]["why"] and [a["name"] for a in got["left_out"]] == ["Old"]
 
 
 def test_nothing_to_scan_is_explained(cloud, monkeypatch, tmp_path):
     boto3.client("organizations").create_organization(FeatureSet="ALL")
     config, secrets = aws.clean({"auth": "server", "whole": True, "leave_out": "123456789012"}, {}, True)
-    with pytest.raises(Problem, match="The only account, .*123456789012.*leave out"):
+    with pytest.raises(Problem, match="The only account is left out"):
         aws.test(config, secrets, "x", True)
     lab = ScanLab(tmp_path)  # a platform that was saved like this before
     s = lab.scan(lab.target("aws", config, secrets))
@@ -114,6 +115,42 @@ def test_nothing_to_scan_is_explained(cloud, monkeypatch, tmp_path):
     assert listed({"State": "ACTIVE", "Status": "ACTIVE"}, {"Status": "ACTIVE"}, {}, {"State": "CLOSED"}, {"Status": "SUSPENDED"}) == ["n0", "n1", "n2"]
     with pytest.raises(Problem, match="only 1 that are closed"):
         listed({"State": "PENDING_ACTIVATION"})
+
+
+def test_scan_that_reads_nothing_is_no_success(cloud, monkeypatch, tmp_path):
+    org = boto3.client("organizations")
+    org.create_organization(FeatureSet="ALL")
+    other = org.create_account(AccountName="Shared", Email="a@example.com")["CreateAccountStatus"]["AccountId"]
+    config, secrets = aws.clean({"auth": "server", "whole": True, "regions": "us-east-1"}, {}, True)
+    lab = ScanLab(tmp_path)
+    tid = lab.target("aws", config, secrets)
+    real = engine_module.examine
+    refuse = lambda place, kind: {"mfa": (0, [], "The role may not call iam:ListUsers."), "s3-public": (0, [], "The role may not call iam:ListUsers.")}
+    monkeypatch.setattr(engine_module, "examine", lambda place, kind: refuse(place, kind) if place.account == other else real(place, kind))
+    s = lab.scan(tid)  # one of two accounts says nothing
+    assert s["status"] == "done" and [n["name"] for n in json.loads(s["notes"])] == ["Shared"] and "iam:ListUsers" in s["notes"]
+    monkeypatch.setattr(engine_module, "examine", refuse)
+    s = lab.scan(tid)
+    assert s["status"] == "failed" and "Nothing could be read here" in s["error"]
+    config["regions"] = "xx-nowhere-1"
+    s = lab.scan(lab.target("aws", config, secrets))
+    assert s["status"] == "failed" and "xx-nowhere-1" in s["error"]
+
+
+def test_why_a_member_account_is_closed():
+    def said(text, code="AccessDenied"):
+        return aws.refused(ClientError({"Error": {"Code": code, "Message": text}}, "AssumeRole"), aws.ROLE)
+    assert "may not call sts:AssumeRole" in said("User: x is not authorized to perform: sts:AssumeRole on resource: y because no identity-based policy allows the sts:AssumeRole action")
+    assert "missing in this account" in said("User: x is not authorized to perform: sts:AssumeRole on resource: y")
+    assert "policy of the organisation" in said("not authorized with an explicit deny in a service control policy")
+
+
+def test_root_is_filled_in(cloud):
+    boto3.client("organizations").create_organization(FeatureSet="ALL")
+    config, secrets = aws.clean({"auth": "server", "whole": True}, {}, True)
+    at = aws.root(config, secrets, "x")
+    assert at.startswith("r-") and f'Default: "{at}"' in aws.template("arn:aws:iam::111122223333:role/scan", "ext-1", True, at)
+    assert "@@" not in aws.template("arn:aws:iam::111122223333:role/scan", "ext-1", True)
 
 
 def test_nothing_is_changed(cloud):

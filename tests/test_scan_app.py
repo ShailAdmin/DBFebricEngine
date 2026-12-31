@@ -150,6 +150,7 @@ def test_plan_limits(desk):
     assert r.status_code == 400 and "covers 1 web application," in r.json()["detail"]
     tid = next(t["id"] for t in ann.get("/internal/platforms").json()["platforms"] if t["kind"] == "web")
     assert "yours" in ann.post(f"/internal/platforms/{tid}/scan", json={}).json()["detail"]
+    assert ann.post("/internal/platforms/test", json={"kind": "aws", "name": "x", "config": {}, "id": 99999}).status_code == 404  # only with the saved secrets of a platform of your own
     assert ann.put(f"/internal/platforms/{tid}/schedule", json={"every": "day"}).status_code == 400
     assert ann.put(f"/internal/platforms/{tid}/schedule", json={"every": "week", "zone": "Asia/Kolkata"}).status_code == 200
     assert ann.post("/internal/users", json={"email": "b@tiny.example", "name": "B", "role": "reader"}).status_code == 200
