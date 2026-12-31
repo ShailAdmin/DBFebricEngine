@@ -1,0 +1,164 @@
+<section class="hero">
+  <div class="wrap pitch">
+    <h1>Move data between databases, and serve it as an API</h1>
+    <div>
+      <p>DB Fabric copies the tables and columns you choose from one database engine to another, and answers your applications with the JSON you design. You set it up in the browser, without writing code.</p>
+      <p class="actions"><a class="btn main" href="{{app_url}}/signup?plan=free">Start free</a><a class="btn" href="#pricing">See plans and prices</a></p>
+    </div>
+  </div>
+  <div class="loom" id="loom">
+    <div class="half from">
+      <div class="pane">
+        <label class="engine">Copy from <select id="from" aria-label="Copy from"></select></label>
+        <h2>customers</h2>
+        <ul id="cols"></ul>
+      </div>
+    </div>
+    <div class="half to">
+      <div class="pane">
+        <div class="mode" role="group" aria-label="What to do with the data">
+          <button type="button" data-mode="table" aria-pressed="true">Into a table</button>
+          <button type="button" data-mode="api" aria-pressed="false">As an API</button>
+        </div>
+        <div class="engine" id="toLine"><label>Copy into <select id="to" aria-label="Copy into"></select></label></div>
+        <h2 id="outName">dim_customer</h2>
+        <div id="out" aria-live="polite"></div>
+      </div>
+    </div>
+    <svg id="wires" aria-hidden="true"></svg>
+  </div>
+  <p class="wrap hint">Try it: untick a column, or change where the data goes. This is an example with made-up data.</p>
+</section>
+
+<section class="wrap band" id="copy">
+  <div class="lead">
+    <h2>Copy exactly what the other side needs</h2>
+    <p>Pick the tables, the columns, their new names and types, and which rows. If the target table does not exist, DB Fabric creates it.</p>
+  </div>
+  <figure class="wide"><img src="img/mapping.webp" width="898" height="488" alt="The mapping page: seven columns of a customers table, each joined by a line to a column of the target table."></figure>
+  <div class="facts">
+    <div><h3>Once, or on a schedule</h3><p>Run it now, every few minutes, or at set times in your own time zone. A run can copy only the rows that are new or changed.</p></div>
+    <div><h3>Live</h3><p>Live sync looks for new and changed rows every few seconds until you turn it off. It asks the source for changes, so it needs no special rights there.</p></div>
+    <div><h3>Checked</h3><p>After a run, compare the row counts, or every value. A value that does not fit stops that table and names the row and column.</p></div>
+    <div><h3>Indexes and foreign keys</h3><p>Copy the missing ones too, between PostgreSQL, CockroachDB, MySQL, MariaDB, SQL Server, Oracle and Db2.</p></div>
+  </div>
+  <div class="pair">
+    <figure><img loading="lazy" src="img/live-sync.webp" width="1500" height="590" alt="A live sync with two tables, showing rows written and when the last change was copied."><figcaption>A live sync, with the last run below it.</figcaption></figure>
+    <figure><img loading="lazy" src="img/change-values.webp" width="1500" height="658" alt="Rules that combine a first and last name, mask an email address and phone number, and replace F with Female."><figcaption>Mask, scramble, combine or replace values on the way.</figcaption></figure>
+  </div>
+</section>
+
+<section class="apis" id="apis">
+  <div class="wrap">
+    <div class="lead">
+      <h2>Give your applications one address to call</h2>
+      <p>Choose a table or write a SELECT, name the fields, and shape the answer. An endpoint can also add, update or delete records.</p>
+    </div>
+    <div class="call">
+      <div><h3>Your application asks</h3><pre><code>GET /api/customers/7
+X-API-Key: YOUR_KEY</code></pre>
+        <h3>The endpoint you set up</h3>
+        <dl><div><dt>Table</dt><dd>customers</dd></div><div><dt>Which record</dt><dd>id is the value in the address</dd></div><div><dt>Fields</dt><dd>id, name, address.city, address.country</dd></div></dl></div>
+      <div><h3>DB Fabric answers from your database</h3><pre><code>{
+  "status": "success",
+  "count": 1,
+  "data": {
+    "id": 7,
+    "name": "Asha Rao",
+    "address": { "city": "Pune", "country": "IN" }
+  }
+}</code></pre></div>
+    </div>
+    <div class="facts">
+      <div><h3>Keys with limits</h3><p>Choose which endpoints a key opens, its last day, and how many requests a minute it may send.</p></div>
+      <div><h3>Careful with changes</h3><p>Endpoints that change data always need a key. If a call matches more records than you allow, nothing is changed.</p></div>
+      <div><h3>Documentation included</h3><p>Each endpoint gets a page where developers can read about it and try it, and an OpenAPI 3.1 file.</p></div>
+    </div>
+  </div>
+</section>
+
+<section class="wrap band" id="databases">
+  <div class="lead">
+    <h2>The databases it connects to</h2>
+    <p>Most can be the source or the target of a copy, and the database behind an API.</p>
+  </div>
+  <p class="find"><label for="find">Find your database</label><input id="find" type="search" placeholder="For example, Oracle" autocomplete="off"><span id="found" role="status"></span></p>
+  <div class="engines">{{engines}}</div>
+  <p class="key"><b>Tested</b> engines are part of our automated tests on real servers. Managed cloud services use the same connectors, but have not been tested with each provider. Connectors marked <b>New</b> have not been run against the live service yet, so try them on test data first.</p>
+</section>
+
+<section class="wrap band access" id="access">
+  <div class="lead">
+    <h2>Decide who sees and changes what</h2>
+    <p>Each organisation has its own users, databases, migrations, endpoints and keys, kept separate from every other organisation.</p>
+  </div>
+  <div class="split">
+    <table>
+      <thead><tr><th scope="col">What they can do</th><th scope="col">Reader</th><th scope="col">Maintainer</th><th scope="col">Admin</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">See databases, migrations, endpoints and their history</th><td>Yes</td><td>Yes</td><td>Yes</td></tr>
+        <tr><th scope="row">See rows of data, connect databases, run migrations, create endpoints and keys</th><td class="no">No</td><td>Yes</td><td>Yes</td></tr>
+        <tr><th scope="row">Manage users, sign-in and notifications, and see the audit log</th><td class="no">No</td><td class="no">No</td><td>Yes</td></tr>
+      </tbody>
+    </table>
+    <ul class="points">
+      <li><b>Database passwords are stored encrypted</b> and are never shown again, not even to admins.</li>
+      <li><b>Sign in with Microsoft Entra ID</b> and give roles through your own groups, on plans with single sign-on.</li>
+      <li><b>Encrypted database connections</b> can be required, with a check of the server's certificate.</li>
+      <li><b>Emails when something fails</b>, or when somebody changes a connection, endpoint, key or user.</li>
+    </ul>
+  </div>
+  <figure><img loading="lazy" src="img/audit-log.webp" width="1500" height="728" alt="The audit log, listing who signed in, added a connection, and created and ran a migration."><figcaption>The audit log records who did what, when and from which address. You can download it as CSV.</figcaption></figure>
+</section>
+
+<section class="pricing" id="pricing">
+  <div class="wrap">
+    <div class="lead">
+      <h2>Plans and prices</h2>
+      <p>Every plan has all database engines, column mapping, value changes, API documentation, roles and the audit log. The plans differ in size, live sync and single sign-on.</p>
+    </div>
+    <div class="switches">
+      <div class="mode" role="group" aria-label="Billing"><button type="button" data-term="month" aria-pressed="true">Monthly</button><button type="button" data-term="year" aria-pressed="false">Yearly, 2 months free</button></div>
+      <div class="mode" role="group" aria-label="Currency"><button type="button" data-cur="inr" aria-pressed="true">₹ INR</button><button type="button" data-cur="usd" aria-pressed="false">$ USD</button></div>
+    </div>
+    <div class="plans">{{plans}}</div>
+    <p class="key">{{tax_note}} When you reach a limit, copies and API calls stop with a message until the next month or until you change plan. You are never charged extra without asking for it.</p>
+  </div>
+</section>
+
+<section class="wrap band faq" id="questions">
+  <h2>Questions people ask first</h2>
+  <div>
+    <details><summary>How do we pay?</summary><p>Create an account and choose a plan, and we will write to you about payment. You do not need a card to start. A year costs the same as 10 months.</p></details>
+    <details><summary>How does DB Fabric reach our database?</summary><p>Over the network, with a database user you create for it. Your firewall has to allow the address of the DB Fabric server. For a connection that is only copied from or only read by APIs, give that user read-only rights.</p></details>
+    <details><summary>Do you keep a copy of our data?</summary><p>Rows pass through the server while they are copied or while an API call is answered. What stays is your setup: connections, mappings, endpoints, users and history.</p></details>
+    <details><summary>What happens if a copy fails halfway?</summary><p>On databases with transactions, such as PostgreSQL, MySQL, SQL Server and Oracle, each table is saved in one go, so a failed run leaves it as it was. DynamoDB, MongoDB, Cassandra, ClickHouse, Elasticsearch, OpenSearch, Redis and BigQuery have no such transaction here, so rows written before the failure stay.</p></details>
+    <details><summary>How fresh is live sync?</summary><p>It looks for changes every few seconds. Large tables need a column that shows when a row last changed, ideally with an index. Tables without one can have at most 500,000 rows.</p></details>
+    <details><summary>Does it copy views, triggers and stored procedures?</summary><p>No. It copies tables with their columns, primary keys and rows, and indexes and foreign keys if you ask for them. Default values, views, triggers and procedures are not copied.</p></details>
+  </div>
+</section>
+
+<section class="company" id="company">
+  <div class="wrap">
+    <div>
+      <h2>{{company}}</h2>
+      <p>We make DB Fabric, for organisations whose data sits in more than one kind of database. Tell us which databases you have and what should happen between them, and we will tell you whether DB Fabric fits, including when it does not.</p>
+    <dl>
+      <div><dt>Email</dt><dd><a href="mailto:{{email}}?subject=DB%20Fabric">{{email}}</a></dd></div>
+      <div><dt>Phone</dt><dd><a href="tel:{{phone_link}}">{{phone}}</a></dd></div>
+      <div><dt>Office</dt><dd>{{address_line}}</dd></div>
+    </dl>
+    </div>
+    <form id="contact" action="{{app_url}}/platform/contact" method="post" data-email="{{email}}">
+      <h3>Write to us</h3>
+      <label for="c-name">Your name</label><input id="c-name" name="name" autocomplete="name" required maxlength="100">
+      <label for="c-email">Work email</label><input id="c-email" name="email" type="email" autocomplete="email" required maxlength="200">
+      <label for="c-company">Organisation</label><input id="c-company" name="company" autocomplete="organization" maxlength="200">
+      <label for="c-phone">Phone, if you want a call</label><input id="c-phone" name="phone" type="tel" autocomplete="tel" maxlength="40">
+      <label for="c-message">Which databases do you have, and what should happen between them?</label><textarea id="c-message" name="message" rows="4" required maxlength="4000"></textarea>
+      <div class="trap" aria-hidden="true"><label for="c-website">Leave this empty</label><input id="c-website" name="website" tabindex="-1" autocomplete="off"></div>
+      <button class="btn main">Send message</button>
+      <p role="status" id="sent"></p>
+    </form>
+  </div>
+</section>

@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""Builds the website from src/ and settings.json. Needs only Python 3.9 or later.
+
+Usage: python3 site/build.py [OUTPUT FOLDER]      (default: site/dist)
+"""
+import html
+import json
+import re
+import shutil
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+SRC = HERE / "src"
+PAGES = {
+    "index.html": ("DB Fabric: move data between databases and serve it as an API",
+                   "Choose tables and columns, copy them between database engines once, on a schedule or live, and serve the same data through APIs you define."),
+    "privacy.html": ("Privacy policy", "What personal data the DB Fabric website and service handle, and why."),
+    "terms.html": ("Terms of service", "The terms for using DB Fabric."),
+    "refunds.html": ("Cancellation and refunds", "How to cancel a DB Fabric plan and when money is returned."),
+    "404.html": ("Page not found", "This page does not exist."),
+}
+ENGINES = [
+    ("Your own servers", ["PostgreSQL", "MySQL", "MariaDB", "SQL Server", "Oracle Database", "IBM Db2", "MongoDB", "Apache Cassandra",
+                          "CockroachDB", "ClickHouse", "Elasticsearch", "OpenSearch", "Redis or Valkey"], ["TimescaleDB"], ["YugabyteDB", "TiDB"]),
+    ("Amazon Web Services", [], ["RDS for PostgreSQL", "RDS for MySQL", "RDS for MariaDB", "RDS for SQL Server", "RDS for Oracle", "RDS for Db2",
+                                 "Aurora PostgreSQL", "Aurora MySQL", "DynamoDB", "DocumentDB", "OpenSearch Service", "ElastiCache", "MemoryDB"], ["Redshift", "Keyspaces"]),
+    ("Microsoft Azure", [], ["Azure SQL Database", "Azure SQL Managed Instance", "Azure Database for PostgreSQL", "Azure Database for MySQL",
+                             "Cosmos DB for MongoDB", "Azure Cache for Redis"], []),
+    ("Google Cloud", [], ["Cloud SQL for PostgreSQL", "Cloud SQL for MySQL", "Cloud SQL for SQL Server", "AlloyDB", "Memorystore"], ["BigQuery"]),
+    ("Other cloud services", [], ["MongoDB Atlas", "Oracle Autonomous Database", "ClickHouse Cloud", "Elastic Cloud", "Supabase", "Neon"], ["Snowflake", "PlanetScale"]),
+]
+esc = html.escape
+
+
+def money(currency, amount):
+    if currency == "usd":
+        return f"${amount:,}"
+    digits = str(amount)  # Indian grouping: 1,59,990
+    head, tail = digits[:-3], digits[-3:]
+    return "₹" + (re.sub(r"(?<=\d)(?=(\d\d)+$)", ",", head) + "," if head else "") + tail
+
+
+def check(s):
+    """Stops a real site from going out with details that were only for testing."""
+    if s["test"]:
+        return
+    text = json.dumps(s, ensure_ascii=False)
+    left = [w for w in ("example.com", "00000 00000", "U00000XX", "Test Street", "Test City", "Test Name") if w in text]
+    if left:
+        sys.exit("settings.json still has test details: " + ", ".join(left) + ".\nReplace them, or set \"test\" back to true.")
+    empty = [k for k in ("domain", "app_url", "company", "cin", "address", "email", "phone", "contact_person", "courts") if not s.get(k)]
+    if empty:
+        sys.exit("Fill these in settings.json: " + ", ".join(empty))
+
+
+def engines():
+    out = []
+    for where, tested, same, new in ENGINES:
+        items = [(n, "tested", "Tested") for n in tested] + [(n, "", "") for n in same] + [(n, "new", "New") for n in new]
+        rows = "".join(f'<li class="{c}">{esc(n)}{f"<small>{label}</small>" if label else ""}</li>' for n, c, label in items)
+        out.append(f'<section class="where"><h3>{esc(where)}</h3><ul>{rows}</ul></section>')
+    return "".join(out)
+
+
+def plans(s):
+    out = []
+    for p in s["plans"]:
+        if p["inr"] is None:
+            price = '<p class="price"><b>Ask us</b><span>We agree the limits and the price with you</span></p>'
+            link = f'<a class="btn" href="mailto:{esc(s["email"])}?subject=DB%20Fabric%20{esc(p["name"])}">Email us</a>'
+        else:
+            data = " ".join(f'data-{c}-{t}="{money(c, p[c][i])}"' for c in ("inr", "usd") for i, t in enumerate(("month", "year")))
+            note = "a month" if p["inr"][0] else "No card needed"
+            trial = f"<span>Free for the first {p['trial_days']} days</span>" if p.get("trial_days") else ""
+            price = f'<p class="price"><b {data}>{money("inr", p["inr"][0])}</b><span class="{"per" if p["inr"][0] else ""}">{note}</span>{trial}</p>'
+            word = "Start free" if not p["inr"][0] else f"Choose {p['name']}"
+            link = f'<a class="btn{" main" if p["id"] == "business" else ""}" href="{esc(s["app_url"])}/signup?plan={esc(p["id"])}">{esc(word)}</a>'
+        if isinstance(p["limits"], str):
+            limits = f'<p class="terms">{esc(p["limits"])}</p>'
+        else:
+            limits = "<dl>" + "".join(f"<div><dt>{esc(n)}</dt><dd>{esc(v)}</dd></div>" for n, v in zip(s["limit_names"], p["limits"])) + "</dl>"
+        out.append(f'<article class="plan {esc(p["id"])}"><h3>{esc(p["name"])}</h3><p class="for">{esc(p["for"])}</p>{price}{link}{limits}</article>')
+    return "".join(out)
+
+
+def main():
+    s = json.loads((HERE / "settings.json").read_text("utf-8"))
+    check(s)
+    out = Path(sys.argv[1]) if len(sys.argv) > 1 else HERE / "dist"
+    if out.exists():
+        if any(out.iterdir()) and not (out / "404.html").exists():
+            sys.exit(f"{out} has other files in it, so nothing was written.")
+        shutil.rmtree(out)
+    shutil.copytree(SRC, out, ignore=shutil.ignore_patterns("*.html"))
+    values = {
+        **{k: esc(v) for k, v in s.items() if isinstance(v, str)},
+        "phone_link": re.sub(r"[^+\d]", "", s["phone"]),
+        "address_line": esc(", ".join(s["address"])), "address_block": "<br>".join(map(esc, s["address"])),
+        "engines": engines(), "plans": plans(s),
+        "test_note": '<p class="test"><b>Test version.</b> The contact details, company number, prices and policies are not final.</p>' if s["test"] else "",
+        "robots": '<meta name="robots" content="noindex">' if s["test"] else "",
+    }
+    layout = (SRC / "layout.html").read_text("utf-8")
+
+    def fill(text, extra):
+        def one(m):
+            if m[1] not in extra and m[1] not in values:
+                sys.exit(f"Unknown name in a page: {m[1]}")
+            return extra.get(m[1], values.get(m[1]))
+        return re.sub(r"\{\{(\w+)\}\}", one, text)
+
+    for name, (title, description) in PAGES.items():
+        body = fill((SRC / name).read_text("utf-8"), {})
+        full = title if name == "index.html" else f"{title} | {s['company']}"
+        page = fill(layout, {"title": esc(full), "description": esc(description), "body": body,
+                             "path": "" if name == "index.html" else name, "home": "" if name == "index.html" else "index.html"})
+        (out / name).write_text(page, "utf-8")
+    (out / "robots.txt").write_text("User-agent: *\nDisallow: /\n" if s["test"] else f"User-agent: *\nAllow: /\nSitemap: https://{s['domain']}/sitemap.xml\n")
+    urls = "".join(f"<url><loc>https://{esc(s['domain'])}/{'' if n == 'index.html' else n}</loc></url>" for n in PAGES if n != "404.html")
+    (out / "sitemap.xml").write_text(f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>\n')
+    print(f"Website written to {out}" + (" (test version)" if s["test"] else ""))
+
+
+if __name__ == "__main__":
+    main()
