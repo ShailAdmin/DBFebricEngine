@@ -18,17 +18,17 @@
     {
       "id": "free", "name": "Free", "for": "Try it on a small database",
       "inr": [0, 0], "usd": [0, 0],
-      "limits": ["2", "1", "2", "10,000", "1,000", "2", "1", "None", "No"]
+      "limits": ["2", "1", "2", "10,000", "1 GB", "1,000", "2", "1", "None", "No"]
     },
     {
       "id": "starter", "name": "Starter", "trial_days": 14, "for": "One team, a few databases",
       "inr": [3999, 39990], "usd": [49, 490],
-      "limits": ["5", "10", "10", "2 million", "100,000", "5", "2", "None", "No"]
+      "limits": ["5", "10", "10", "2 million", "10 GB", "100,000", "5", "2", "None", "No"]
     },
     {
       "id": "business", "name": "Business", "trial_days": 14, "for": "Several teams, data that has to stay fresh",
       "inr": [15999, 159990], "usd": [199, 1990],
-      "limits": ["20", "50", "50", "20 million", "1 million", "25", "5", "3 at a time", "Yes"]
+      "limits": ["20", "50", "50", "20 million", "100 GB", "1 million", "25", "5", "3 at a time", "Yes"]
     },
     {
       "id": "enterprise", "name": "Enterprise", "for": "Higher volumes or special terms",
@@ -36,5 +36,5 @@
       "limits": "All of Business, with every limit set to what you need, and terms agreed in writing."
     }
   ],
-  "limit_names": ["Databases", "Migrations", "API endpoints", "Rows copied a month", "API calls a month", "Users", "Copies running at once", "Live syncs", "Single sign-on"]
+  "limit_names": ["Databases", "Migrations", "API endpoints", "Rows copied a month", "Data sent out a month", "API calls a month", "Users", "Copies running at once", "Live syncs", "Single sign-on"]
 }
