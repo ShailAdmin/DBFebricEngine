@@ -20,7 +20,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
-from . import COMPANY, __version__, backup, docs, notify, profile, schedule, security, serve, sso, verify
+from . import COMPANY, __version__, backup, directory, docs, notify, profile, schedule, security, serve, sso, verify
 from . import types as T
 from .connectors import BY_ID, ENGINES, ConnectorError, explain, open_connector, secret_names
 from .migrate import Runner, build_plans
@@ -290,13 +290,20 @@ def create_app(store: Store | None = None) -> FastAPI:
         who = f"{request.client.host if request.client else ''} {body.username.lower()}"
         if throttle.blocked(who):
             raise HTTPException(429, "Too many attempts. Wait 15 minutes and try again.")
-        token = security.login(store, body.username.strip(), body.password)
+        token, how = security.login(store, body.username.strip(), body.password), ""
+        if not token:
+            try:
+                token, how = directory.sign_in(store, body.username, body.password), "Active Directory"
+            except sso.SsoError as exc:
+                throttle.failed(who)
+                store.record(body.username.strip(), "Sign-in refused", detail=f"Active Directory: {exc}", client=address(request))
+                raise HTTPException(400, str(exc)) from None
         if not token:
             throttle.failed(who)
             store.record(body.username.strip(), "Sign-in refused", client=address(request))
             raise HTTPException(400, "The user name or password is not right.")
         throttle.clear(who)
-        store.record(body.username.strip(), "Signed in", client=address(request))
+        store.record(security.session_user(store, token)["username"], "Signed in", detail=how, client=address(request))
         return signed_in(request, token)
 
     @app.post("/internal/logout")
@@ -309,7 +316,7 @@ def create_app(store: Store | None = None) -> FastAPI:
     @app.post("/internal/password")
     def password(body: PasswordIn, request: Request, me: dict = Depends(anyone)):
         if me["source"] != "local":
-            raise HTTPException(400, "Your password is managed by Microsoft Entra ID.")
+            raise HTTPException(400, "Your password is managed by Microsoft Entra ID." if me["source"] == "entra" else "Your password is managed in Active Directory. Change it in Windows.")
         row = store.one("SELECT * FROM users WHERE id=?", me["id"])
         if not security.verify_password(body.current, row["password"]):
             raise HTTPException(400, "The current password is not right.")
@@ -406,6 +413,43 @@ def create_app(store: Store | None = None) -> FastAPI:
         store.save_setting(sso.SETTING, c)
         note("users", me, "Single sign-on settings saved", "on" if c["enabled"] else "off", "/users")
         return shown_sso()
+
+    # ---- Active Directory -------------------------------------------------
+    def shown_directory() -> dict:
+        c = directory.settings(store)
+        return {**{k: v for k, v in c.items() if k != "bind_password"}, "has_password": bool(c["bind_password"])}
+
+    def typed_directory(body: dict[str, Any], on: bool = False) -> dict:
+        old = directory.settings(store)
+        password = body.get("bind_password")
+        if not password and all(body.get(k, old[k]) == old[k] for k in ("servers", "port", "security", "check", "ca")):
+            password = old["bind_password"]  # never hand a saved password to another server
+        elif not password and old["bind_password"] and (on or body.get("enabled")):
+            raise sso.SsoError("Enter the password of the reading account again, because the connection changed.")
+        return directory.validate({**body, "bind_password": password or "", **({"enabled": True} if on else {})})
+
+    @app.get("/internal/directory")
+    def directory_settings(_: dict = Depends(admin)):
+        return shown_directory()
+
+    @app.post("/internal/directory/test")
+    def test_directory(body: dict[str, Any], _: dict = Depends(admin)):
+        try:
+            return directory.test(typed_directory(body, True), str(body.get("person") or ""))
+        except sso.SsoError as exc:
+            raise HTTPException(400, str(exc)) from None
+
+    @app.put("/internal/directory")
+    def save_directory(body: dict[str, Any], me: dict = Depends(admin)):
+        try:
+            c = typed_directory(body)
+            if c["enabled"] and (missing := directory.test(c)["missing"]):
+                raise sso.SsoError(f"The directory has no group called {', '.join(missing)}.")
+        except sso.SsoError as exc:
+            raise HTTPException(400, str(exc)) from None
+        store.save_setting(directory.SETTING, c)
+        note("users", me, "Active Directory settings saved", "on" if c["enabled"] else "off", "/users")
+        return shown_directory()
 
     # ---- email ----------------------------------------------------------
     def email_config(body: dict[str, Any], sending: bool | None = None) -> dict:
@@ -547,7 +591,7 @@ def create_app(store: Store | None = None) -> FastAPI:
             row = existing("users", uid, "account")
             if body.role and body.role != row["role"]:
                 if row["source"] != "local":
-                    raise HTTPException(400, "This person's role comes from Entra ID. Change it there. It applies at their next sign-in.")
+                    raise HTTPException(400, f"This person's role comes from {'Entra ID' if row['source'] == 'entra' else 'their Active Directory groups'}. Change it there. It applies at their next sign-in.")
                 if is_key_admin(row):
                     keep_an_admin(uid)
                 store.run("UPDATE users SET role=? WHERE id=?", body.role, uid)
@@ -564,7 +608,7 @@ def create_app(store: Store | None = None) -> FastAPI:
     def reset_user(uid: int, me: dict = Depends(admin)):
         row = existing("users", uid, "account")
         if row["source"] != "local":
-            raise HTTPException(400, "This person signs in with Entra ID and has no password here.")
+            raise HTTPException(400, f"This person signs in with {'Entra ID' if row['source'] == 'entra' else 'Active Directory'} and has no password here.")
         if uid == me["id"]:
             raise HTTPException(400, "Change your own password on your profile page.")
         password = security.temporary_password()

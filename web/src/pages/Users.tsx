@@ -10,16 +10,16 @@ export const ROLES: { id: Role; label: string; what: string }[] = [
 ];
 const OPTIONS = ROLES.map((r): [string, string] => [r.id, r.label]);
 
-type User = { id: number; username: string; full_name: string; email: string; phone: string; role: Role; source: "local" | "entra"; disabled: number; must_change: number; created: number; last_login: number | null };
+type User = { id: number; username: string; full_name: string; email: string; phone: string; role: Role; source: "local" | "entra" | "ldap"; disabled: number; must_change: number; created: number; last_login: number | null };
 type Sso = { enabled: boolean; tenant: string; client_id: string; public_url: string; reader: string; maintainer: string; admin: string; fallback: string; has_secret: boolean; client_secret?: string };
 
 export function Users({ me }: { me: string }) {
-  const [tab, setTab] = useState<"people" | "sso">("people");
+  const [tab, setTab] = useState<"people" | "sso" | "ad">("people");
   const [adding, setAdding] = useState(false);
   return (
     <Page title="Users and sign-in" sub="Who can use this console, and what they can do." actions={tab === "people" && <Button kind="main" icon="plus" onClick={() => setAdding(true)}>Add a user</Button>}>
-      <Segmented label="Section" value={tab} onChange={setTab} options={[["people", "Users"], ["sso", "Single sign-on"]]} />
-      {tab === "people" ? <People me={me} adding={adding} setAdding={setAdding} /> : <SignOn />}
+      <Segmented label="Section" value={tab} onChange={setTab} options={[["people", "Users"], ["sso", "Microsoft Entra ID"], ["ad", "Active Directory"]]} />
+      {tab === "people" ? <People me={me} adding={adding} setAdding={setAdding} /> : tab === "sso" ? <SignOn /> : <Ad />}
     </Page>
   );
 }
@@ -46,8 +46,8 @@ function People({ me, adding, setAdding }: { me: string; adding: boolean; setAdd
       <tbody>{data.map((u) => { const self = u.source === "local" && u.username === me; return (
         <tr key={u.id}><td><Link to={self ? "/account" : `/users/${u.id}`} className="strong">{u.full_name || u.username}</Link>{self && <span className="tag">You</span>}{u.full_name && <div className="small">{u.username}</div>}</td>
           <td>{u.email && u.email !== u.username ? <a href={`mailto:${u.email}`}>{u.email}</a> : u.email ? "Same as user name" : ""}{u.phone && <div className="small">{u.phone}</div>}{!u.email && !u.phone && <span className="none">Not given</span>}</td>
-          <td>{u.source === "local" ? <Select aria-label={`Role of ${u.username}`} value={u.role} options={OPTIONS} disabled={self} onChange={(e) => edit(u, { role: e.target.value }, `${u.username} is now ${e.target.value === "admin" ? "an" : "a"} ${e.target.value}`)} /> : <>{ROLES.find((r) => r.id === u.role)?.label} <span className="small">set in Entra ID</span></>}</td>
-          <td>{u.source === "local" ? "Password" : "Microsoft"}</td><td>{ago(u.last_login)}</td>
+          <td>{u.source === "local" ? <Select aria-label={`Role of ${u.username}`} value={u.role} options={OPTIONS} disabled={self} onChange={(e) => edit(u, { role: e.target.value }, `${u.username} is now ${e.target.value === "admin" ? "an" : "a"} ${e.target.value}`)} /> : <>{ROLES.find((r) => r.id === u.role)?.label} <span className="small">set in {u.source === "entra" ? "Entra ID" : "Active Directory"}</span></>}</td>
+          <td>{u.source === "local" ? "Password" : u.source === "entra" ? "Microsoft" : "Active Directory"}</td><td>{ago(u.last_login)}</td>
           <td>{u.disabled ? <span className="status off">Turned off</span> : u.must_change ? <span className="status warn">Temporary password</span> : <span className="status good">Active</span>}</td>
           <td className="rowactions">{!self && <>
             {u.source === "local" && <Button kind="quiet" onClick={() => setAsk({ what: "reset", user: u })}>Reset password</Button>}
@@ -62,7 +62,7 @@ function People({ me, adding, setAdding }: { me: string; adding: boolean; setAdd
     {ask?.what === "reset" && <Confirm title={`Reset the password of ${ask.user.username}?`} action="Reset password" onClose={() => setAsk(null)} onYes={async () => { const r = await post<{ password: string }>(`/users/${ask.user.id}/reset`); setFresh({ name: ask.user.username, password: r.password }); reload(); }}>
       <p>The current password stops working, and {ask.user.username} is signed out everywhere.</p></Confirm>}
     {ask?.what === "drop" && <Confirm title={`Delete ${ask.user.username}?`} action="Delete user" onClose={() => setAsk(null)} onYes={async () => { await del(`/users/${ask.user.id}`); toast("User deleted"); reload(); }}>
-      <p>Migrations, endpoints and API keys they created stay.{ask.user.source === "entra" && " While they have a role in Entra ID, they can sign in again and get a new account. To keep them out, turn the account off instead."}</p></Confirm>}
+      <p>Migrations, endpoints and API keys they created stay.{ask.user.source !== "local" && ` While they have a role in ${ask.user.source === "entra" ? "Entra ID" : "Active Directory"}, they can sign in again and get a new account. To keep them out, turn the account off instead.`}</p></Confirm>}
   </>;
 }
 
@@ -158,6 +158,94 @@ function SsoForm({ saved }: { saved: Sso }) {
           <li>Under Enterprise apps, open the app and assign people or groups to a role under Users and groups.</li>
         </ol>
         <p className="help">Signing in with a password keeps working, so you can still get in if Microsoft or these settings fail.</p>
+      </aside>
+    </form>
+  );
+}
+
+type AdSettings = { enabled: boolean; servers: string; port: number | string | null; security: string; check: string; ca: string; base: string; bind_user: string; bind_password?: string; reader: string; maintainer: string; admin: string; fallback: string; has_password: boolean };
+type AdTest = { server: string; base: string; missing: string[]; person?: { found: boolean; name?: string; role?: Role | null; disabled?: boolean } };
+
+function Ad() {
+  const { data, error } = useData(() => get<AdSettings>("/directory"), []);
+  if (error) return <Notice>{error}</Notice>;
+  return data ? <AdForm saved={data} /> : <Loading />;
+}
+
+function AdForm({ saved }: { saved: AdSettings }) {
+  const [c, setC] = useState<AdSettings>({ ...saved, bind_password: "" });
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState("");
+  const [person, setPerson] = useState("");
+  const [result, setResult] = useState<AdTest | null>(null);
+  const toast = useToast();
+  const set = (patch: Partial<AdSettings>) => { setC((x) => ({ ...x, ...patch })); setResult(null); };
+  const text = (name: keyof AdSettings, label: string, help?: string, placeholder?: string) => (
+    <Field label={label} help={help}>{(id) => <Input id={id} value={String(c[name] ?? "")} placeholder={placeholder} onChange={(e) => set({ [name]: e.target.value })} />}</Field>
+  );
+  const groups = (name: "admin" | "maintainer" | "reader", label: string) => (
+    <Field label={label}>{(id) => <textarea id={id} className="input" rows={2} value={c[name]} onChange={(e) => set({ [name]: e.target.value })} />}</Field>
+  );
+  const run = async (what: "save" | "test") => {
+    setBusy(what);
+    setError("");
+    setResult(null);
+    try {
+      if (what === "test") setResult(await post<AdTest>("/directory/test", { ...c, person }));
+      else {
+        const r = await put<AdSettings>("/directory", c);
+        setC({ ...r, bind_password: "" });
+        toast(r.enabled ? "Active Directory sign-in is on" : "Settings saved. Active Directory sign-in is off");
+      }
+    } catch (x) {
+      setError((x as Error).message);
+    }
+    setBusy("");
+  };
+  const p = result?.person;
+  return (
+    <form className="split" onSubmit={(e) => { e.preventDefault(); run("save"); }}>
+      <div className="form">
+        <section className="panel">
+          <h2>Active Directory server</h2>
+          <label className="check"><input type="checkbox" checked={c.enabled} onChange={(e) => set({ enabled: e.target.checked })} />Let people sign in with their Windows user name and password</label>
+          <div className="grid">
+            {text("servers", "Domain controller", "Separate several with commas. The next one is used when one does not answer.", "dc1.corp.example.com")}
+            {text("port", "Port", undefined, c.security === "ldaps" ? "636" : "389")}
+            <Field label="Encryption">{(id) => <Select id={id} value={c.security} options={[["ldaps", "LDAPS"], ["starttls", "StartTLS"]]} onChange={(e) => set({ security: e.target.value })} />}</Field>
+            <Field label="Certificate of the server">{(id) => <Select id={id} value={c.check} options={[["system", "Check with this server's list"], ["ca", "Check with a certificate I paste"], ["none", "Do not check"]]} onChange={(e) => set({ check: e.target.value })} />}</Field>
+          </div>
+          {c.check === "ca" && <Field label="Certificate of your own authority">{(id) => <textarea id={id} className="input code" rows={5} spellCheck={false} placeholder="-----BEGIN CERTIFICATE-----" value={c.ca} onChange={(e) => set({ ca: e.target.value })} />}</Field>}
+          {c.check === "none" && <Notice tone="warn">Without this check, someone on your network could pretend to be the server and collect passwords. Use it only to try things out.</Notice>}
+          <div className="grid">
+            {text("bind_user", "Account that reads the directory", "An ordinary account without extra rights is enough.", "dbfabric@corp.example.com")}
+            <Field label="Its password">{(id) => <Input id={id} type="password" autoComplete="new-password" placeholder={c.has_password ? "Saved. Leave empty to keep it." : ""} value={c.bind_password ?? ""} onChange={(e) => set({ bind_password: e.target.value })} />}</Field>
+            {text("base", "Search base", "Leave empty to search the whole domain.", "DC=corp,DC=example,DC=com")}
+          </div>
+        </section>
+        <section className="panel">
+          <h2>Who gets which role</h2>
+          <p className="help">Enter the names of groups, separated by commas. Someone in more than one gets the highest role. Groups inside groups count too.</p>
+          <div className="grid">
+            {groups("admin", "Admin")}{groups("maintainer", "Maintainer")}{groups("reader", "Reader")}
+            <Field label="Everyone else in your directory">{(id) => <Select id={id} value={c.fallback} options={[["", "Cannot sign in"], ["reader", "Reader"]]} onChange={(e) => set({ fallback: e.target.value })} />}</Field>
+          </div>
+        </section>
+        {error && <Notice>{error}</Notice>}
+        <div><Button type="submit" kind="main" busy={busy === "save"}>Save settings</Button></div>
+      </div>
+      <aside className="panel steps">
+        <h2>Test the settings</h2>
+        <p className="help">Uses what is on this page, saved or not. Enter someone's user name to see which role they would get.</p>
+        <Field label="User name (optional)">{(id) => <Input id={id} value={person} onChange={(e) => setPerson(e.target.value)} />}</Field>
+        <div><Button busy={busy === "test"} onClick={() => run("test")}>Test</Button></div>
+        {result && <div className="stack">
+          <span className="status good">Connected to {result.server}</span>
+          {result.missing.length > 0 && <span className="status bad">No group called {result.missing.join(", ")}</span>}
+          {p && !p.found && <span className="status bad">Nobody has this user name</span>}
+          {p?.found && <span className={"status " + (p.role && !p.disabled ? "good" : "bad")}>{p.name} {p.disabled ? "is disabled in Active Directory" : p.role ? `gets the role ${ROLES.find((r) => r.id === p.role)?.label}` : "has no role and cannot sign in"}</span>}
+        </div>}
+        <p className="help">People sign in on the usual page with a name such as asha, CORP\asha or asha@corp.example.com. Accounts with a password in this app keep working, so you can still get in when the directory does not answer.</p>
       </aside>
     </form>
   );

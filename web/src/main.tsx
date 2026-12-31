@@ -20,7 +20,7 @@ import { Users } from "./pages/Users";
 import "./styles.css";
 import { Empty, go, Icon, Link, Loading, Notice, type Role, RoleCtx, Toasts, usePath } from "./ui";
 
-export type Session = { user: string | null; name: string | null; role: Role | null; source: "local" | "entra" | null; must_change: boolean; sso: boolean; setup: boolean; version: string; company: string };
+export type Session = { user: string | null; name: string | null; role: Role | null; source: "local" | "entra" | "ldap" | null; must_change: boolean; sso: boolean; setup: boolean; version: string; company: string };
 
 const NAV: [string, string, string][] = [
   ["/", "Overview", "home"], ["/databases", "Databases", "database"], ["/migrations", "Migrations", "move"],

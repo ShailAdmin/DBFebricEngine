@@ -151,23 +151,32 @@ class Entra:
         person = str(claims.get("oid") or claims["sub"])
         name = str(claims.get("preferred_username") or claims.get("email") or claims.get("name") or person)
         role = role_for(c, claims)
-        row = self.store.one("SELECT * FROM users WHERE source='entra' AND external_id=?", person)
-        if row and row["disabled"]:
-            raise SsoError("Your account in this app is turned off. Ask an admin to turn it on.")
-        if role is None:
-            if row:
-                self.store.run("DELETE FROM sessions WHERE user_id=?", row["id"])
-            hint = " You are in too many groups for Microsoft to list, so ask for an app role instead." if "groups" in (claims.get("_claim_names") or {}) else ""
-            raise SsoError(f"{name} has no role in this app. Ask your administrator to assign one in Entra ID.{hint}")
-        try:
-            if row:
-                uid = row["id"]
-                self.store.run("UPDATE users SET username=?, role=? WHERE id=?", name, role, uid)
-            else:
-                uid = self.store.run("INSERT INTO users(username, password, created, role, source, external_id) VALUES (?,'',?,?,'entra',?)", name, time.time(), role, person)
-        except sqlite3.IntegrityError:
-            raise SsoError(f"Another account in this app is already called {name}. Ask an admin to rename or delete it.") from None
-        for column, value in (("full_name", claims.get("name")), ("email", claims.get("email") or (name if "@" in name else None))):
-            if value:
-                self.store.run(f"UPDATE users SET {column}=? WHERE id=?", " ".join(str(value).split())[:120], uid)
-        return security.open_session(self.store, uid, SESSION_SECONDS)
+        hint = " You are in too many groups for Microsoft to list, so ask for an app role instead." if "groups" in (claims.get("_claim_names") or {}) else ""
+        about = {"full_name": claims.get("name"), "email": claims.get("email") or (name if "@" in name else None)}
+        return admit(self.store, "entra", person, name, role, about, f"{name} has no role in this app. Ask your administrator to assign one in Entra ID.{hint}")
+
+
+def admit(store: Store, source: str, person: str, name: str, role: str | None, about: dict, no_role: str, extra: dict | None = None) -> str:
+    """Let in someone another service has checked, and keep their account up to date. Gives a session token."""
+    row = store.one("SELECT * FROM users WHERE source=? AND external_id=?", source, person)
+    if row and row["disabled"]:
+        raise SsoError("Your account in this app is turned off. Ask an admin to turn it on.")
+    if role is None:
+        if row:
+            store.run("DELETE FROM sessions WHERE user_id=?", row["id"])
+        raise SsoError(no_role)
+    try:
+        if row:
+            uid = row["id"]
+            store.run("UPDATE users SET username=?, role=? WHERE id=?", name, role, uid)
+        else:
+            uid = store.run("INSERT INTO users(username, password, created, role, source, external_id) VALUES (?,'',?,?,?,?)", name, time.time(), role, source, person)
+    except sqlite3.IntegrityError:
+        raise SsoError(f"Another account in this app is already called {name}. Ask an admin to rename or delete it.") from None
+    for column, value in about.items():
+        if value:
+            store.run(f"UPDATE users SET {column}=? WHERE id=?", " ".join(str(value).split())[:120], uid)
+    for column, value in (extra or {}).items():  # these can be edited here, so only fill in what is empty
+        if value:
+            store.run(f"UPDATE users SET {column}=? WHERE id=? AND {column}=''", " ".join(str(value).split())[:120], uid)
+    return security.open_session(store, uid, SESSION_SECONDS)

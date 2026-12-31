@@ -35,7 +35,7 @@ export function PasswordForm({ label, onDone }: { label: string; onDone?: () => 
 }
 
 type Person = {
-  id: number; username: string; role: Role; source: "local" | "entra"; disabled: number; must_change: number; created: number; last_login: number | null;
+  id: number; username: string; role: Role; source: "local" | "entra" | "ldap"; disabled: number; must_change: number; created: number; last_login: number | null;
   full_name: string; email: string; phone: string; job_title: string; department: string; employee_id: string;
 };
 type Profile = {
@@ -121,8 +121,8 @@ function Shown({ first, at, own, onChanged }: { first: Profile; at: string; own:
         <div className="form">
           <form className="panel" onSubmit={save}>
             <h2>Details</h2>
-            {p.source === "entra" && <p className="help">The name and email come from Microsoft Entra ID at each sign-in.</p>}
-            <div className="stack"><DetailFields value={form} onChange={setForm} managed={p.source === "entra"} /></div>
+            {p.source !== "local" && <p className="help">The name and email come from {p.source === "entra" ? "Microsoft Entra ID" : "Active Directory"} at each sign-in.</p>}
+            <div className="stack"><DetailFields value={form} onChange={setForm} managed={p.source !== "local"} /></div>
             {error && <Notice>{error}</Notice>}
             <div><Button type="submit" kind="main" busy={busy} disabled={!dirty}>Save details</Button></div>
           </form>
@@ -131,7 +131,7 @@ function Shown({ first, at, own, onChanged }: { first: Profile; at: string; own:
             <dl className="facts">
               <div><dt>User name</dt><dd>{p.username}</dd></div>
               <div><dt>Role</dt><dd>{role.label}<span>{role.what}</span></dd></div>
-              <div><dt>Signs in with</dt><dd>{p.source === "entra" ? "Microsoft" : "Password"}</dd></div>
+              <div><dt>Signs in with</dt><dd>{p.source === "entra" ? "Microsoft" : p.source === "ldap" ? "Active Directory" : "Password"}</dd></div>
               <div><dt>Status</dt><dd>{p.disabled ? "Turned off" : p.must_change ? "Temporary password, not changed yet" : "Active"}</dd></div>
               <div><dt>Last signed in</dt><dd>{ago(p.last_login)}</dd></div>
               <div><dt>Account created</dt><dd>{ago(p.created)}</dd></div>

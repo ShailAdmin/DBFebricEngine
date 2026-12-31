@@ -8,7 +8,7 @@ from . import notify
 from .store import Store
 
 FIELDS = {"full_name": "Full name", "email": "Email", "phone": "Phone number", "job_title": "Job title", "department": "Department", "employee_id": "Employee ID"}
-FROM_ENTRA = ("full_name", "email")  # Microsoft sends these at each sign-in
+MANAGED = ("full_name", "email")  # Entra ID and Active Directory send these at each sign-in
 PHONE = re.compile(r"^\+?[\d ()./-]{4,30}$")
 
 
@@ -36,8 +36,8 @@ def save(store: Store, user: dict, given: dict) -> list[str]:
     """Store the details that changed and return their names."""
     new = clean(given)
     changed = [k for k, v in new.items() if v != user[k]]
-    if user["source"] == "entra" and any(k in FROM_ENTRA for k in changed):
-        raise ValueError("The name and email of this person come from Microsoft Entra ID. Change them there.")
+    if user["source"] != "local" and any(k in MANAGED for k in changed):
+        raise ValueError(f"The name and email of this person come from {'Microsoft Entra ID' if user['source'] == 'entra' else 'Active Directory'}. Change them there.")
     if changed:
         store.run(f"UPDATE users SET {', '.join(f'{k}=?' for k in changed)} WHERE id=?", *(new[k] for k in changed), user["id"])
     return [FIELDS[k] for k in changed]
