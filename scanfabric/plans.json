@@ -1,0 +1,6 @@
+[
+  {"id": "free", "name": "Free", "about": "One cloud account, to see what it finds", "price_month": 0, "price_year": 0, "currency": "INR", "trial_days": 0, "limits": {"accounts": 1, "servers": 3, "apps": 1, "users": 2, "daily": false}},
+  {"id": "starter", "name": "Starter", "about": "A small team with a few accounts", "price_month": 7999, "price_year": 79990, "currency": "INR", "trial_days": 14, "limits": {"accounts": 3, "servers": 10, "apps": 3, "users": 5, "daily": true}},
+  {"id": "business", "name": "Business", "about": "A whole cloud organisation", "price_month": 24999, "price_year": 249990, "currency": "INR", "trial_days": 14, "limits": {"accounts": 15, "servers": 50, "apps": 15, "users": 25, "daily": true}},
+  {"id": "enterprise", "name": "Enterprise", "about": "More accounts or special terms", "price_month": null, "price_year": null, "currency": "INR", "trial_days": 0, "limits": {"accounts": null, "servers": null, "apps": null, "users": null, "daily": true}}
+]

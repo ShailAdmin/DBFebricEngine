@@ -1,0 +1,41 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Read-only access for security scans by Compliance and Security. It cannot change anything and cannot read the content of files or databases.
+Parameters:
+  TrustedPrincipal:
+    Type: String
+    Default: "@@PRINCIPAL@@"
+    Description: The AWS role that Compliance and Security works as.
+  ExternalId:
+    Type: String
+    Default: "@@EXTERNAL@@"
+    Description: Belongs to your organisation in Compliance and Security. The role only works together with it.
+Resources:
+  Role:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: ScanFabricReadOnly
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Ref TrustedPrincipal
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                sts:ExternalId: !Ref ExternalId
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/SecurityAudit
+      Policies:
+        - PolicyName: more-settings
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Resource: "*"
+                Action:
+@@EXTRA@@
+Outputs:
+  RoleArn:
+    Value: !GetAtt Role.Arn

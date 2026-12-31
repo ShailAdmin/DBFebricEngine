@@ -249,6 +249,33 @@ cd /opt/dbfabric && sudo -u dbfabric-saas env $(sudo grep -v '^#' /etc/dbfabric-
 
 The service runs on one server. Before you take on paying customers, have the terms, privacy policy and prices checked, and ask somebody independent for a security test.
 
+## Compliance and Security
+
+A second, separate application in this repository. It scans clouds, servers and web applications for security problems, and shows for each one why it matters, how to fix it, and a command to do so. It has its own users, database, port (8100) and service (`scanfabric`), and does not need DB Fabric.
+
+```bash
+sudo deploy/install-scanfabric.sh            # also updates it, after git pull
+```
+
+The installer prints the address and a setup code. The first account belongs to your own company and is the operator, who adds customers, sets plans and prices, and opens sign-up. Customers are kept apart, and the operator sees how much they use but not what was found.
+
+| Platform | Checks | How it gets in |
+| --- | --- | --- |
+| Amazon Web Services | 125 | A read-only role from a CloudFormation template, for one account or a whole organisation. Also an access key or, for your own company, the server's role |
+| Microsoft Azure | 28 | An app registration with the Reader role, for one or all subscriptions |
+| Google Cloud | 22 | A service account with the Viewer and Security Reviewer roles, for one or all projects |
+| Linux servers, on your premises or anywhere | 20 | A script that you run on the server. It reports every night and never sends passwords, keys, files or logs |
+| Web applications | 21 | From outside, after a DNS record or a file proves that the site is yours |
+
+- **What was tested.** The AWS checks run against a simulation (moto), which does not cover every service, and Azure and Google Cloud against made-up answers in their published formats. None has scanned a real cloud account yet, so the three are marked as preview until the operator takes the mark off under Service settings. The script for servers ran on Ubuntu 24.04 only. The web checks run against a deliberately weak test site.
+- **Only reads.** Every call to a cloud goes through a list of allowed reads, and AWS roles are used with a session policy that allows less than the role itself.
+- **CIS Benchmark.** Checks refer to control numbers of the CIS AWS Foundations Benchmark 7.1.0, with texts of our own. CIS allows commercial use only to members, so customers do not see the numbers until the operator turns them on. The results are no certification.
+- **HTTPS.** Needed before customers use it. Follow "Turn on HTTPS" above with `deploy/nginx-scanfabric.conf` and `sudo deploy/install-scanfabric.sh --host 127.0.0.1`. Then enter the address under Service settings.
+- **Roles in other AWS accounts.** Run the service on a server with an IAM role that may call `sts:AssumeRole`.
+- **Back up** `/var/lib/scanfabric`. It holds the database and the key that saved credentials are encrypted with, so keep the copy safe.
+- **Forgotten password of the last admin:** `sudo -u scanfabric sh -c 'cd /opt/scanfabric && SCANFABRIC_DATA=/var/lib/scanfabric venv/bin/python -m scanfabric reset-password EMAIL'`
+- **Develop.** The console is in `scan-web/` and is built into `scanfabric/static` with `npm run build`. Tests: `cd tests && python -m pytest test_scan_*.py`.
+
 ## Develop
 
 ```bash
