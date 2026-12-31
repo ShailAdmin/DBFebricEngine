@@ -1,0 +1,54 @@
+export class ApiError extends Error {
+  constructor(message: string, public status: number) { super(message); }
+}
+export async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+  let r: Response;
+  try {
+    r = await fetch("/internal" + path, { method, headers: { "X-ScanFabric": "1", ...(body === undefined ? {} : { "Content-Type": "application/json" }) }, body: body === undefined ? undefined : JSON.stringify(body) });
+  } catch {
+    throw new ApiError("The server did not answer. Check that the app is still running.", 0);
+  }
+  let data: any = null;
+  try { data = JSON.parse(await r.text()); } catch { /* handled below */ }
+  if (!r.ok) {
+    if (r.status === 401) window.dispatchEvent(new Event("signed-out"));
+    throw new ApiError(typeof data?.detail === "string" ? data.detail : `The server answered with an error (${r.status}).`, r.status);
+  }
+  return data as T;
+}
+export const get = <T,>(p: string) => call<T>("GET", p);
+export const post = <T,>(p: string, b: unknown = {}) => call<T>("POST", p, b);
+export const put = <T,>(p: string, b: unknown) => call<T>("PUT", p, b);
+export const del = <T,>(p: string) => call<T>("DELETE", p);
+
+export type Kind = "aws" | "azure" | "gcp" | "server" | "web";
+export type Level = "critical" | "high" | "medium" | "low";
+export const LEVELS: Level[] = ["critical", "high", "medium", "low"];
+export const KINDS: Record<Kind, string> = { aws: "Amazon Web Services", azure: "Microsoft Azure", gcp: "Google Cloud", server: "Servers", web: "Web applications" };
+export type Summary = { score: number | null; levels: Record<Level, number>; passed: number; failed: number; unknown: number; accounts: number };
+export type CheckRow = { id: string; title: string; severity: Level; area: string; provider: Kind; open: number; example: string | null; passed: number; accepted: number; errors: number; places: number; looked: number };
+export type Overview = Summary & { fixed: number; new: number; worst: { target_id: number; account: string; account_name: string; n: number; critical: number; high: number }[]; history: ({ at: number } & Record<Level, number>)[]; areas: { area: string; good: number; all: number }[]; first: CheckRow[] };
+export type Finding = { id: number; account: string; account_name: string; region: string; resource: string; name: string; detail: string; title: string; first_seen: number; fixed: number | null; accepted: number | null; accepted_by: string | null; accepted_why: string | null; accepted_until: number | null; severity: Level; command: string };
+export type CheckFull = { id: string; title: string; severity: Level; area: string; provider: Kind; why: string; fix: string[]; link: string; aws: string[]; cis: string[]; passed: number; counts: Record<"open" | "accepted" | "fixed", number>; errors: { account: string; account_name: string; region: string; error: string }[]; findings: Finding[] };
+export type Scan = { id: number; target_id: number; status: string; actor: string; created: number; started: number | null; finished: number | null; total: number; done: number; error: string | null; notes: { account: string; name: string; text: string }[]; summary: Summary | null };
+export type Schedule = { every?: "" | "day" | "week"; hour?: number; day?: number; zone?: string };
+export type Platform = { id: number; kind: Kind; name: string; size: number; config: Record<string, any>; schedule: Schedule; next_run: number | null; proven: number | null; created: number; created_by: string; last: Scan | null; last_good: number | null; summary: Summary | null; proof: { record: string; value: string; file: string; content: string } | null };
+export type Limits = Record<string, number | null | boolean>;
+export type Platforms = { platforms: Platform[]; limits: Limits; used: Record<string, number> };
+export type PlanRow = { id: string; name: string; about: string; price_month: number | null; price_year: number | null; currency: string; trial_days: number; limits: Limits };
+export type Payment = { at: number; amount: number; currency: string; reference: string; plan: string; until: number | null; actor?: string };
+
+export function ago(at: number | null | undefined): string {
+  if (!at) return "never";
+  const s = Date.now() / 1000 - at;
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  return day(at);
+}
+export const day = (at: number) => new Date(at * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+export const when = (at: number) => new Date(at * 1000).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+export const num = (n: number) => n.toLocaleString("en-IN");
+export const money = (n: number, currency: string) => new Intl.NumberFormat(currency === "INR" ? "en-IN" : undefined, { style: "currency", currency, minimumFractionDigits: n % 1 ? 2 : 0, maximumFractionDigits: 2 }).format(n);
+export const price = (p: PlanRow) => (p.price_month === null ? "Price on request" : p.price_month === 0 ? "No charge" : `${money(p.price_month, p.currency)} a month`);
+export const count = (n: number, one: string, more = one + "s") => `${num(n)} ${n === 1 ? one : more}`;

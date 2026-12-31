@@ -1,4 +1,6 @@
 -r requirements.txt
+-r scanfabric/requirements.txt
+moto[all]==5.2.7
 pytest==9.2.0
 pytest-xdist
 httpx==0.29.0

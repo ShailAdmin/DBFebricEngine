@@ -1,0 +1,93 @@
+"""AWS, against the simulation in moto."""
+
+import json
+
+import pytest
+
+pytest.importorskip("moto")
+import boto3
+from moto import mock_aws
+from scanlab import ScanLab
+
+from scanfabric import aws
+from scanfabric.checks import of
+from scanfabric.checks.policy import full_admin, public
+from scanfabric.providers import Failed, Problem
+
+
+@pytest.fixture
+def cloud(monkeypatch):
+    for k in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"):
+        monkeypatch.setenv(k, "testing")
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+    with mock_aws():
+        yield
+
+
+def test_organisation(cloud, tmp_path):
+    ec2, s3, iam = boto3.client("ec2"), boto3.client("s3"), boto3.client("iam")
+    org = boto3.client("organizations")
+    org.create_organization(FeatureSet="ALL")
+    other = org.create_account(AccountName="Payments", Email="a@example.com")["CreateAccountStatus"]["AccountId"]
+    s3.create_bucket(Bucket="open-bucket")
+    s3.put_bucket_policy(Bucket="open-bucket", Policy=json.dumps({"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Principal": "*", "Action": "s3:GetObject", "Resource": "arn:aws:s3:::open-bucket/*"}]}))
+    group = ec2.create_security_group(GroupName="ssh", Description="d", VpcId=ec2.describe_vpcs()["Vpcs"][0]["VpcId"])["GroupId"]
+    everybody = [{"IpProtocol": "tcp", "FromPort": 22, "ToPort": 22, "IpRanges": [{"CidrIp": "0.0.0.0/0"}]}]
+    ec2.authorize_security_group_ingress(GroupId=group, IpPermissions=everybody)
+    iam.create_user(UserName="bob")
+    iam.create_login_profile(UserName="bob", Password="x" * 12)
+    policy = iam.create_policy(PolicyName="all", PolicyDocument=json.dumps({"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": "*", "Resource": "*"}]}))["Policy"]["Arn"]
+    iam.attach_user_policy(UserName="bob", PolicyArn=policy)
+
+    lab = ScanLab(tmp_path)
+    config, secrets = aws.clean({"auth": "server", "whole": True, "regions": "us-east-1"}, {}, True)
+    tid = lab.target("aws", config, secrets)
+    s = lab.scan(tid)
+    assert s["status"] == "done" and s["total"] == s["done"] == 2, s["error"]
+    found = lab.found(tid)
+    assert found["user-mfa"] == {"bob"} and found["s3-public"] == {"open-bucket"} and found["sg-admin-ipv4"] and found["admin-policy"] == {"all"}
+    assert {r["account"] for r in lab.store.all("SELECT DISTINCT account FROM results")} == {"123456789012", other}
+    assert {r["check_id"] for r in lab.store.all("SELECT DISTINCT check_id FROM results")} >= {c.id for c in of("aws")} - {"x"}
+    # Checks that could not be carried out are the ones that moto does not simulate, never a mistake of ours.
+    ours = {(c, e) for c, e in lab.errors(tid) if "stopped with an error" in e and "NotImplementedError" not in e}
+    assert not ours
+
+    ec2.revoke_security_group_ingress(GroupId=group, IpPermissions=everybody)
+    s3.delete_bucket_policy(Bucket="open-bucket")
+    lab.scan(tid)
+    assert "s3-public" not in lab.found(tid) and {"s3-public", "sg-admin-ipv4"} <= set(lab.found(tid, "fixed"))
+
+
+def test_nothing_is_changed(cloud):
+    session = aws._session()
+    with pytest.raises(Failed):
+        session.client("s3").create_bucket(Bucket="b")
+    with pytest.raises(Failed):
+        session.client("iam").delete_user(UserName="bob")
+
+
+def test_what_customers_may_enter(cloud):
+    role = {"auth": "role", "account_id": "1234-5678-9012"}
+    assert aws.clean(role, {}, False)[0]["role"] == aws.ROLE
+    for config in ({"auth": "server"}, {"auth": "role", "account_id": "12"}, role | {"role": "arn:aws:iam::1:role/x"}, role | {"regions": "x"}):
+        with pytest.raises(Problem):
+            aws.clean(config, {}, False)
+    with pytest.raises(Problem, match="belongs to the service"):
+        aws.test(aws.clean(role, {}, False)[0], {}, "sf-x", False)
+    # moto lets everybody assume every role, as a role without the external ID would
+    with pytest.raises(Problem, match="without the external ID"):
+        aws.test(aws.clean(role | {"account_id": "999999999999"}, {}, False)[0], {}, "sf-x", False)
+
+
+@pytest.mark.parametrize("statement, wide", [
+    ({"Effect": "Allow", "Principal": "*", "Action": "s3:*", "Resource": "*"}, True), ({"Effect": "Allow", "Principal": {"AWS": ["*"]}, "Action": "s3:*", "Resource": "*"}, True),
+    ({"Effect": "Allow", "Principal": {"AWS": "arn:aws:iam::1:root"}, "Action": "s3:*", "Resource": "*"}, False), ({"Effect": "Deny", "Principal": "*", "Action": "s3:*", "Resource": "*"}, False),
+    ({"Effect": "Allow", "Principal": "*", "Action": "s3:*", "Resource": "*", "Condition": {"StringEquals": {"aws:PrincipalOrgID": "o-1"}}}, False),
+    ({"Effect": "Allow", "Principal": "*", "Action": "s3:*", "Resource": "*", "Condition": {"Bool": {"aws:SecureTransport": "true"}}}, True)])
+def test_public_policies(statement, wide):
+    assert bool(public({"Statement": statement})) is wide
+
+
+def test_full_admin():
+    assert full_admin({"Statement": {"Effect": "Allow", "Action": ["*"], "Resource": "*"}})
+    assert not full_admin({"Statement": [{"Effect": "Allow", "Action": "s3:*", "Resource": "*"}]})

@@ -1,0 +1,28 @@
+[Unit]
+Description=Compliance and Security, scans of clouds, servers and web applications
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=scanfabric
+Group=scanfabric
+WorkingDirectory=/opt/scanfabric
+EnvironmentFile=/etc/scanfabric.env
+ExecStart=/opt/scanfabric/venv/bin/python -m scanfabric serve
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=30
+LimitNOFILE=65536
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/scanfabric
+InaccessiblePaths=-/var/lib/dbfabric -/var/lib/dbfabric-saas -/etc/dbfabric.env -/etc/dbfabric-saas.env
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
