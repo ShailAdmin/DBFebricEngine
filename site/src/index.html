@@ -122,7 +122,7 @@ X-API-Key: YOUR_KEY</code></pre>
       <div class="mode" role="group" aria-label="Currency"><button type="button" data-cur="inr" aria-pressed="true">₹ INR</button><button type="button" data-cur="usd" aria-pressed="false">$ USD</button></div>
     </div>
     <div class="plans">{{plans}}</div>
-    <p class="key">{{tax_note}} Data sent out is what DB Fabric writes to your target databases and returns in API answers. 1 GB is about 1 million rows of 1 KB each. When you reach a limit, copies and API calls stop with a message until the next month or until you change plan. You are never charged extra without asking for it.</p>
+    <p class="key">{{tax_note}} Data sent out is what DB Fabric writes to your target databases, plus your API requests and answers and the data shown in the app. 1 GB is about 1 million rows of 1 KB each. When you reach a limit, copies and API calls stop with a message until the next month or until you change plan. You are never charged extra without asking for it.</p>
   </div>
 </section>
 
@@ -134,7 +134,7 @@ X-API-Key: YOUR_KEY</code></pre>
     <details><summary>How does DB Fabric reach our database?</summary><p>Over the network, with a database user you create for it. Your firewall has to allow the address of the DB Fabric server. A database that can only be reached inside your own network does not work with the hosted service. For a connection that is only copied from or only read by APIs, give that user read-only rights.</p></details>
     <details><summary>Do you keep a copy of our data?</summary><p>Rows pass through the server while they are copied or while an API call is answered. What stays is your setup: connections, mappings, endpoints, users and history.</p></details>
     <details><summary>What happens if a copy fails halfway?</summary><p>On databases with transactions, such as PostgreSQL, MySQL, SQL Server and Oracle, each table is saved in one go, so a failed run leaves it as it was. DynamoDB, MongoDB, Cassandra, ClickHouse, Elasticsearch, OpenSearch, Redis and BigQuery have no such transaction here, so rows written before the failure stay.</p></details>
-    <details><summary>How fresh is live sync?</summary><p>It looks for changes every few seconds. Large tables need a column that shows when a row last changed, ideally with an index. Tables without one can have at most 500,000 rows.</p></details>
+    <details><summary>How fresh is live sync?</summary><p>With a column that shows when a row last changed, ideally with an index, it looks for changes every few seconds. Tables without one are compared as a whole, which takes longer between rounds, and all of them together can have at most 500,000 rows.</p></details>
     <details><summary>Does it copy views, triggers and stored procedures?</summary><p>No. It copies tables with their columns, primary keys and rows, and indexes and foreign keys if you ask for them. Default values, views, triggers and procedures are not copied.</p></details>
   </div>
 </section>
