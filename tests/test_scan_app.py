@@ -150,6 +150,7 @@ def test_plan_limits(desk):
     assert r.status_code == 400 and "covers 1 web application," in r.json()["detail"]
     tid = next(t["id"] for t in ann.get("/internal/platforms").json()["platforms"] if t["kind"] == "web")
     assert "yours" in ann.post(f"/internal/platforms/{tid}/scan", json={}).json()["detail"]
+    assert ann.post("/internal/platforms/test", json={"kind": "aws", "name": "x", "config": {}, "id": 99999}).status_code == 404  # only with the saved secrets of a platform of your own
     assert ann.put(f"/internal/platforms/{tid}/schedule", json={"every": "day"}).status_code == 400
     assert ann.put(f"/internal/platforms/{tid}/schedule", json={"every": "week", "zone": "Asia/Kolkata"}).status_code == 200
     assert ann.post("/internal/users", json={"email": "b@tiny.example", "name": "B", "role": "reader"}).status_code == 200
@@ -250,3 +251,32 @@ def test_old_sqlite():
     for word in ("ON CONFLICT", "RETURNING", " OVER (", "DROP COLUMN", "json_extract", "WITH RECURSIVE", "iif("):
         assert word not in text, word
     assert plans.OWN == "own"
+
+
+def test_page_of_an_account(desk):
+    """Each account has a best practice score, a CIS score of its own, and the steps for what is open."""
+    org = desk.store.one("SELECT id FROM orgs WHERE plan='own'")["id"]
+    tid = desk.store.run("INSERT INTO targets(org_id,kind,name,config,secrets,size,created,created_by) VALUES(?,'aws','A','{}',?,2,?,'x')", org, desk.store.seal({}), time.time())
+    t, sid = desk.store.one("SELECT * FROM targets WHERE id=?", tid), desk.store.run("INSERT INTO scans(org_id,target_id,status,actor,created) VALUES(?,?,'running','x',?)", org, tid, time.time())
+    desk.app.state.engine.save(sid, t, "111111111111", "One", {"us-east-1": {"s3-bucket-block": (0, [Row(False, "b", "b", "Open")], None)}})
+    desk.app.state.engine.save(sid, t, "222222222222", "Two", {"us-east-1": {"s3-bucket-block": (3, [], None)}})
+    one, two = (desk.boss.get(f"/internal/platforms/{tid}/account", params={"id": i * 12}).json() for i in "12")
+    assert (one["score"], one["cis"]["score"], two["score"], two["cis"]["score"]) == (0, 0, 100, 100) and not two["open"]
+    todo = one["open"][0]
+    assert todo["fix"] and todo["link"].startswith("https://docs.aws.amazon.com/") and "b" in todo["found"][0]["command"]
+    assert not any(c["number"].startswith("2.1.") for c in one["controls"])
+    listed = {a["name"]: a["cis"]["score"] for a in desk.boss.get(f"/internal/platforms/{tid}/accounts").json()}
+    assert listed == {"One": 0, "Two": 100}
+    page = desk.boss.get("/internal/report.html", params={"target": tid, "account": "1" * 12}).text
+    assert "account One" in page and "CIS score" in page and "Documentation" in page
+    assert "Open" not in desk.boss.get("/internal/report.csv", params={"target": tid, "account": "2" * 12}).text
+    assert desk.boss.get(f"/internal/platforms/{tid}/account", params={"id": "9"}).status_code == 404
+    # a customer neither sees this account nor, until the operator allows it, a CIS score
+    _, ann = desk.customer("Acme")
+    assert ann.get(f"/internal/platforms/{tid}/account", params={"id": "1" * 12}).status_code == 404
+    desk.store.run("UPDATE targets SET org_id=(SELECT max(id) FROM orgs) WHERE id=?", tid)
+    for table in ("results", "findings", "scans"):
+        desk.store.run(f"UPDATE {table} SET org_id=(SELECT max(id) FROM orgs)")
+    got = ann.get(f"/internal/platforms/{tid}/account", params={"id": "1" * 12}).json()
+    assert got["cis"] is None and got["controls"] == [] and got["open"][0]["cis"] == [] and got["benchmark"] == ""
+    assert ann.get(f"/internal/platforms/{tid}/accounts").json()[0]["cis"] is None

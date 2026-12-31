@@ -9,6 +9,7 @@ import logging
 import os
 import threading
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from zoneinfo import ZoneInfo
 
@@ -143,6 +144,8 @@ class Engine:
             found = providers.module(target["kind"]).places({**json.loads(target["config"]), "token": target["token"]}, store.unseal(target["secrets"]), org["external_id"], org["plan"] == plans.OWN, room)
             store.run("UPDATE scans SET total=? WHERE id=?", len(found), sid)
             store.run("UPDATE targets SET size=? WHERE id=?", max(1, sum(not a.startswith("organizations/") for a, _, _ in found)), target["id"])
+            if not found:
+                raise Problem("There is nothing to scan. Press Edit and Test to see which accounts this service can reach.")
             with ThreadPoolExecutor(self.threads, f"scan-{sid}") as pool:
                 for account, name, enter in found:
                     self._check(sid)
@@ -181,6 +184,10 @@ class Engine:
                 j.cancel()
         places[0].close()
         self.save(sid, target, account, name, {p.region: got for p, got in results})
+        looked = [r for _, got in results for r in got.values()]
+        if not any(fine or wrong for fine, wrong, _ in looked):  # otherwise nothing found would look like nothing wrong
+            errors = Counter(error for _, _, error in looked if error)
+            raise Problem(f"Nothing could be read here. {errors.most_common(1)[0][0]}" if errors else "No check found anything to look at here.")
 
     # ---- keeping ----------------------------------------------------------------
     def save(self, sid: int, target: dict, account: str, name: str, results: dict[str, dict]) -> None:

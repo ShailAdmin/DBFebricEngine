@@ -1,12 +1,12 @@
 import { type FormEvent, type ReactNode, useContext, useEffect, useState } from "react";
-import { ago, count, day, del, get, type Kind, KINDS, LEVELS, num, type Platform, type Platforms as Data, post, put, type Scan, type Schedule, type Summary, when } from "./api";
+import { ago, count, day, del, get, type Kind, KINDS, type Level, LEVELS, num, type Platform, type Platforms as Data, post, put, type Scan, type Schedule, type Summary, when } from "./api";
 import { Sev } from "./Findings";
 import { SessionCtx } from "./main";
-import { Button, Confirm, Copy, Dialog, Empty, Field, go, Input, Link, Loading, Notice, Page, Segmented, Select, Status, useCan, useData, useToast } from "./ui";
+import { Button, Confirm, Copy, Dialog, Empty, Field, go, Input, Link, Loading, Notice, Page, Segmented, Select, Status, useCan, useData, useParam, useToast } from "./ui";
 
-type Help = { external_id: string; aws: { account: string; arn: string } | null; role: string; own: boolean; agent: string; secure: boolean; checks: Record<Kind, number> };
+type Help = { external_id: string; aws: { account: string; arn: string; on_aws: boolean } | null; role: string; own: boolean; agent: string; secure: boolean; checks: Record<Kind, number> };
 type Account = { id: string; name: string };
-type Found = { accounts: Account[]; unreachable: string[]; left_out?: Account[]; organisations?: string[] };
+type Found = { accounts: Account[]; unreachable: (Account & { why: string })[]; left_out?: Account[]; manages?: boolean; organisations?: string[] };
 const ABOUT: Record<Kind, string> = {
   aws: "One account, or every account of an organisation.", azure: "One subscription, or every subscription in the directory.", gcp: "One project, or every project in the organisation.",
   server: "Linux servers in your own rooms or in any cloud. You run a script on them.", web: "What an attacker sees from outside. You prove first that the site is yours.",
@@ -32,6 +32,7 @@ function State({ p }: { p: Platform }) {
   if (running(s)) return <Status value={s.status} />;
   if (s.status === "failed") return <span className="status bad">Last scan failed</span>;
   if (p.kind === "server" && Date.now() / 1000 - s.created > 3 * 86400) return <span className="status warn">Silent since {day(s.created)}</span>;
+  if (s.status === "done" && s.summary && s.summary.score === null) return <span className="status bad">Nothing was scanned</span>;
   return s.status === "done" ? <span className={"status " + (s.notes.length ? "warn" : "good")}>{s.notes.length ? "Partly scanned" : "Scanned"} {ago(s.finished)}</span> : <Status value={s.status} />;
 }
 
@@ -94,7 +95,7 @@ function Form({ kind, help, again, old, onSaved }: { kind: Exclude<Kind, "server
   const act = async (what: "test" | "save") => {
     setBusy(what); setError("");
     try {
-      if (what === "test") setFound(await post<Found>("/platforms/test", body));
+      if (what === "test") setFound(await post<Found>("/platforms/test", { ...body, id: old?.id, config: { ...c, leave_out: "" } }));  // all of them, to choose from
       else if (old) { await put(`/platforms/${old.id}`, body); onSaved?.(); }
       else {
         const { id } = await post<{ id: number }>("/platforms", body);
@@ -104,11 +105,18 @@ function Form({ kind, help, again, old, onSaved }: { kind: Exclude<Kind, "server
     } catch (x) { setError((x as Error).message); setFound(null); }
     setBusy("");
   };
+  useEffect(() => { if (old && c.whole) act("test"); }, []);  // editing starts with the list to tick
   const out = String(c.leave_out ?? "").split(/[\s,;]+/).filter(Boolean);
   const flip = (id: string) => setC({ ...c, leave_out: (out.includes(id) ? out.filter((x) => x !== id) : [...out, id]).join(", ") });
-  const every = found ? [...found.accounts, ...(found.left_out ?? [])] : [];
+  const every = found?.accounts ?? [], chosen = every.filter((a) => !out.includes(a.id)), shut = (found?.unreachable ?? []).filter((a) => !out.includes(a.id));
   const units = { aws: ["account", "accounts"], azure: ["subscription", "subscriptions"], gcp: ["project", "projects"], web: ["", ""] }[kind];
   const scope = <Field label="What to scan">{() => <Segmented label="What to scan" value={c.whole ? "all" : "one"} options={[["one", `One ${units[0]}`], ["all", kind === "azure" ? "All subscriptions" : "The whole organisation"]]} onChange={(v) => change("whole", v === "all")} />}</Field>;
+  const choose = <fieldset className="choose"><legend>{units[1][0]?.toUpperCase() + units[1].slice(1)} to scan</legend>
+    {found && every.length > 0 ? <>
+      <div className="checks">{every.length > 1 && <label className="check"><input type="checkbox" checked={chosen.length === every.length} onChange={(e) => setC({ ...c, leave_out: e.target.checked ? "" : every.map((a) => a.id).join(", ") })} /><b>All {every.length}</b></label>}
+        {every.map((a) => <label key={a.id} className="check"><input type="checkbox" checked={!out.includes(a.id)} onChange={() => flip(a.id)} /><span>{a.name}{a.name !== a.id && <small>{a.id}</small>}</span></label>)}</div>
+      {chosen.length ? <p className="help">{units[1][0].toUpperCase() + units[1].slice(1)} that join later are scanned too. Each one counts towards your plan.</p> : <p className="err">Tick at least one {units[0]}.</p>}</>
+      : <p className="help">{out.length ? `All ${units[1]} except ${out.join(", ")}.` : `All ${units[1]}.`} {busy === "test" ? "Loading the list." : "Press Test to see them and choose."}</p>}</fieldset>;
   const form = (
     <form className="panel stack" onSubmit={(e: FormEvent) => { e.preventDefault(); act("save"); }}>
       <Field label="Name">{(id) => <Input id={id} required maxLength={100} placeholder={kind === "web" ? "Online shop" : "Production"} value={name} onChange={(e) => setName(e.target.value)} />}</Field>
@@ -116,20 +124,18 @@ function Form({ kind, help, again, old, onSaved }: { kind: Exclude<Kind, "server
         <Field label="Access">{() => <Segmented label="Access" value={c.auth} options={[["role", "Role"], ["keys", "Access key"], ...(help.own ? [["server", "This server's own role"] as [string, string]] : [])]} onChange={(v) => change("auth", v)} />}</Field>
         {c.auth === "role" && text("account_id", c.whole ? "ID of the management account" : "Account ID", { required: true, inputMode: "numeric", placeholder: "123456789012" })}
         {c.auth === "keys" && <><Notice tone="info">A role is safer, because nothing secret leaves your account. If you use a key, give its user only the SecurityAudit policy.</Notice>{secret("access_key", "Access key ID", { type: "text", placeholder: "AKIA…" })}{secret("secret_key", "Secret access key")}</>}
-        {scope}{c.whole && text("leave_out", "Accounts to leave out (optional)", { placeholder: "111122223333, 444455556666" }, "Only accounts that you do not want to scan. Leave empty to scan all.")}
+        {scope}{c.whole && choose}
         {text("regions", "Only these regions (optional)", { placeholder: "ap-south-1, us-east-1" }, "Leave empty to scan every region that is turned on.")}
         {(c.auth !== "role" ? c.whole : true) && text("role", "Name of the role (optional)", { placeholder: help.role })}</>}
-      {kind === "azure" && <>{text("tenant", "Directory (tenant) ID", { required: true })}{text("client_id", "Application (client) ID", { required: true })}{secret("client_secret", "Client secret value")}{scope}{c.whole ? text("leave_out", "Subscriptions to leave out (optional)", {}, "Leave empty to scan all.") : text("subscription", "Subscription ID", { required: true })}</>}
+      {kind === "azure" && <>{text("tenant", "Directory (tenant) ID", { required: true })}{text("client_id", "Application (client) ID", { required: true })}{secret("client_secret", "Client secret value")}{scope}{c.whole ? choose : text("subscription", "Subscription ID", { required: true })}</>}
       {kind === "gcp" && <><Field label="Key file of the service account" help={old ? "Leave empty to keep the saved one." : "Paste the whole JSON file. Stored encrypted, and never shown again."}>{(id) => <textarea id={id} className="input code" rows={5} spellCheck={false} required={!old} placeholder={'{ "type": "service_account", …'} value={secrets.key ?? ""} onChange={(e) => { setSecrets({ key: e.target.value }); setFound(null); }} />}</Field>
-        {scope}{c.whole ? text("leave_out", "Projects to leave out (optional)", {}, "Leave empty to scan all.") : text("project", "Project ID", { required: true })}</>}
+        {scope}{c.whole ? choose : text("project", "Project ID", { required: true })}</>}
       {kind === "web" && (old ? <p className="none">To scan another address, add it as its own web application.</p> : text("url", "Address", { required: true, placeholder: "https://shop.example.com" }))}
-      {found && <Notice tone={found.unreachable.length ? "warn" : "good"}>It works. {count(found.accounts.length, units[0])} found: {found.accounts.slice(0, 6).map((a) => a.name).join(", ")}{found.accounts.length > 6 && " and more"}.{found.unreachable.length > 0 && <> The role is missing in {found.unreachable.slice(0, 8).join(", ")}. Those accounts are left out until it exists.</>}</Notice>}
+      {found && <Notice tone={shut.length ? "warn" : "good"}>It works. {count(found.accounts.length, units[0])} found: {found.accounts.slice(0, 6).map((a) => a.name).join(", ")}{found.accounts.length > 6 && " and more"}.{shut.length > 0 && <> But {count(shut.length, "account")} cannot be scanned yet:{shut.slice(0, 8).map((a) => <div key={a.id}><b>{a.name}</b> ({a.id}): {a.why}</div>)}</>}</Notice>}
       {found && kind === "gcp" && c.whole && !found.organisations?.length && <Notice tone="warn">The settings of the organisation itself are left out. To include them, give the service account the role Organization Viewer on the organisation.</Notice>}
-      {found && c.whole && every.length > 1 && <fieldset className="choose"><legend>Scan {every.filter((a) => !out.includes(a.id)).length} of {every.length} {units[1]}</legend>
-        <div className="checks">{every.map((a) => <label key={a.id} className="check"><input type="checkbox" checked={!out.includes(a.id)} onChange={() => flip(a.id)} /><span>{a.name}{a.name !== a.id && <small>{a.id}</small>}</span></label>)}</div>
-        <p className="help">{units[1][0].toUpperCase() + units[1].slice(1)} that join later are scanned too. Each one counts towards your plan.</p></fieldset>}
+      {found?.manages && !c.whole && <Notice tone="warn">This account manages an organisation, but only this one account would be scanned. To scan all of them, choose The whole organisation above.</Notice>}
       {error && <Notice>{error}</Notice>}
-      <div className="actions"><Button type="submit" kind="main" busy={busy === "save"} disabled={!!busy}>{old ? "Save" : kind === "web" ? "Add and prove ownership" : "Connect and scan"}</Button>{kind !== "web" && !old && <Button busy={busy === "test"} disabled={!!busy} onClick={() => act("test")}>Test</Button>}</div>
+      <div className="actions"><Button type="submit" kind="main" busy={busy === "save"} disabled={!!busy || (c.whole && every.length > 0 && !chosen.length)}>{old ? "Save" : kind === "web" ? "Add and prove ownership" : "Connect and scan"}</Button>{kind !== "web" && <Button busy={busy === "test"} disabled={!!busy} onClick={() => act("test")}>Test</Button>}</div>
     </form>
   );
   return old ? form : <div className="guide">{form}<Steps kind={kind} c={c} help={help} again={again} /></div>;
@@ -162,26 +168,39 @@ function ServerRole({ help, own, again }: { help: Help; own: boolean; again?: ()
     <p>If the server does not run in AWS, choose Access key instead.</p></section>;
 }
 
+const AWS = "https://console.aws.amazon.com";
 function AwsSteps({ c, help, again }: { c: Record<string, any>; help: Help; again?: () => void }) {
   const [user, setUser] = useState("");
   if (c.auth !== "keys" && !help.aws) return help.own ? <ServerRole help={help} own={c.auth === "server"} again={again} /> : <section className="panel fix"><h2>What to set up in AWS</h2><Notice tone="warn">Roles are not available at the moment. Use an access key, or write to us.</Notice></section>;
   const known = /^arn:aws:iam::\d{12}:user\/[\w+=,.@/-]+$/.test(user.trim());
-  const file = "/internal/aws-role.yaml?" + new URLSearchParams({ ...(c.whole && { whole: "true" }), ...(c.auth === "keys" && { principal: user.trim() }) });
+  const file = "/internal/aws-role.yaml?" + new URLSearchParams({ ...(c.whole && { whole: "true" }), ...(c.whole && c.auth === "role" && c.account_id && { account: c.account_id }), ...(c.auth === "keys" && { principal: user.trim() }) });
   return <section className="panel fix"><h2>What to set up in AWS</h2>
+    {!c.whole && <Notice tone="info">These steps are for one account only. If you have an organisation, choose <b>The whole organisation</b> first, because the other accounts need the role too.</Notice>}
     {c.auth === "server" && help.aws && <p>The server works as <code>{help.aws.arn}</code>.</p>}
     <ol>
       {c.auth === "server" && <li>Attach a role with the AWS policy <code>SecurityAudit</code> to the server that this service runs on.</li>}
       {c.auth === "keys" && <><li>Create a user in IAM without console access{c.whole && ", in the management account"}, and attach the AWS policy <code>SecurityAudit</code>.</li><li>Create an access key for it.</li></>}
       {c.whole ? <>
         {c.auth === "keys" && <li>Enter the ARN of the user, which is on its page in IAM.<Input aria-label="ARN of the user" placeholder="arn:aws:iam::123456789012:user/security-scan" value={user} onChange={(e) => setUser(e.target.value)} /></li>}
-        <li>Download the {c.auth !== "keys" || known ? <a href={file}>template for the whole organisation</a> : <>template for the whole organisation. The link appears when the ARN is filled in</>}. It creates a role that can only read settings, in the management account and in every other account.</li>
-        <li>Sign in to the <b>management account</b> as an administrator, open CloudShell, and upload the file with Actions, Upload file.</li>
-        <li>Run this. The first line lets CloudFormation work in all accounts, and the second creates the roles.<Command text={`aws cloudformation activate-organizations-access\naws cloudformation deploy --stack-name compliance-and-security --template-file scan-organisation.yaml --capabilities CAPABILITY_NAMED_IAM --parameter-overrides OrganizationRoot=$(aws organizations list-roots --query 'Roots[0].Id' --output text)`} /></li>
+        {c.auth === "role" && <><li>Enter the ID of the management account and press Test. If it lists your accounts, the management account has the role already, so skip the next step.</li>
+          <li><b>The management account.</b> Download <a href="/internal/aws-role.yaml">scan-role.yaml</a>. Sign in to the management account as an administrator and open <a href={`${AWS}/cloudformation/home#/stacks/create`} target="_blank" rel="noreferrer">Create stack</a>. Upload the file, name the stack <code>compliance-and-security</code>, tick the box about IAM resources and submit. Wait for CREATE_COMPLETE.</li></>}
+        <li>In the management account, open <a href={`${AWS}/cloudformation/home#/stacksets`} target="_blank" rel="noreferrer">StackSets</a>. If it shows a button Activate trusted access, press it. Without it, AWS refuses the next step.</li>
+        <li><b>All other accounts.</b> Download {c.auth !== "keys" || known ? <a href={file}>scan-members.yaml</a> : <>scan-members.yaml. The link appears when the ARN is filled in</>}. Open <a href={`${AWS}/cloudformation/home#/stacks/create`} target="_blank" rel="noreferrer">Create stack</a> again and make a new stack, <code>compliance-and-security-members</code>. Do not upload this file to the first stack, because that would remove its role. If <code>OrganizationRoot</code> is empty, copy the ID that starts with <code>r-</code> from <a href={`${AWS}/organizations/v2/home/accounts`} target="_blank" rel="noreferrer">AWS Organizations</a>.</li>
+        <li>When it says CREATE_COMPLETE, open <a href={`${AWS}/cloudformation/home#/stacksets`} target="_blank" rel="noreferrer">StackSets</a>, <code>{help.role}</code>, Stack instances. Every account should say CURRENT. The stack can say CREATE_COMPLETE even when an account failed.</li>
         {c.auth !== "role" && <li>Allow {c.auth === "keys" ? "the user" : "this server's role"} the action <code>sts:AssumeRole</code> on <code>arn:aws:iam::*:role/{help.role}</code>.</li>}
-        <li>{c.auth === "role" ? "Enter the ID of the management account and press Test." : "Press Test."} You see every account, and can leave some out.</li></>
+        <li>Press Test{c.auth === "role" && " again"}. You see every account and choose which ones to scan.</li></>
         : c.auth === "role" && <><li>Download the <a href={file}>CloudFormation template</a>. It creates a role that can only read settings.</li>
           <li>In the account, open CloudFormation, choose Create stack, upload the template, and create it.</li><li>Come back and enter the account ID.</li></>}</ol>
-    {c.whole && <><h3>Good to know</h3><p>Accounts that join the organisation later get the role by themselves, and the next scan includes them. To cover only a part, use the ID of an organisational unit instead of the root, and leave out the other accounts here. Your organisation needs all features of AWS Organizations turned on.</p></>}
+    {c.whole && <><h3>If AWS shows an error</h3>
+      <dl className="facts errors">
+        <div><dt>{help.role} already exists</dt><dd>The account has the role from an earlier try. Press Test here. If the account is not listed as a problem, there is nothing to do. Otherwise delete the old stack, or the role in IAM, and try again.</dd></div>
+        <div><dt>You must enable organizations access</dt><dd>Activate trusted access as in the step above.</dd></div>
+        <div><dt>ROLLBACK_COMPLETE</dt><dd>AWS took everything back. The first line with CREATE_FAILED under Events says why. Delete this stack before you create it again.</dd></div>
+        <div><dt>An account says OUTDATED</dt><dd>Its status reason says why. Often the role exists there already, or a policy of the organisation does not allow new roles.</dd></div></dl>
+      <details><summary>Without StackSets, for a few accounts</summary><p>Sign in to each account and create a stack there from {c.auth !== "keys" || known ? <a href={"/internal/aws-role.yaml" + (c.auth === "keys" ? "?" + new URLSearchParams({ principal: user.trim() }) : "")}>scan-role.yaml</a> : "scan-role.yaml"}. The result is the same, but accounts that join later need it too.</p></details>
+      <details><summary>Use CloudShell instead</summary><p>Upload both files in CloudShell with Actions, Upload file, and run this. Leave out the second line if the management account has the role already.</p><Command text={`aws cloudformation activate-organizations-access\naws cloudformation deploy --stack-name compliance-and-security --template-file scan-role.yaml --capabilities CAPABILITY_NAMED_IAM\naws cloudformation deploy --stack-name compliance-and-security-members --template-file scan-members.yaml --capabilities CAPABILITY_NAMED_IAM --parameter-overrides OrganizationRoot=$(aws organizations list-roots --query 'Roots[0].Id' --output text)`} /></details>
+      <h3>Good to know</h3><p>Accounts that join the organisation later get the role by themselves, and the next scan includes them. To cover only a part, use the ID of an organisational unit instead of the root, and untick the other accounts here. Your organisation needs all features of AWS Organizations turned on.</p></>}
+    {help.aws?.on_aws && <><h3>Which way the traffic goes</h3><p>This service runs on AWS. Its calls to your accounts stay on <a href="https://aws.amazon.com/vpc/faqs/" target="_blank" rel="noreferrer">AWS's own network</a> and are encrypted. They do not cross the public internet.</p></>}
     {c.auth !== "server" && <><h3>For your records</h3><dl className="facts"><div><dt>External ID of your organisation</dt><dd><Secret text={help.external_id} /></dd></div>{c.auth === "role" && help.aws && <div><dt>The role may be used by</dt><dd><Secret text={help.aws.arn} /></dd></div>}</dl></>}</section>;
 }
 
@@ -221,9 +240,11 @@ function GoogleSteps({ whole, project }: { whole: boolean; project: string }) {
 export function PlatformPage({ id }: { id: number }) {
   const { data, error, reload } = usePlatforms();
   const [ask, setAsk] = useState<"" | "edit" | "plan" | "delete">("");
+  const [one] = useParam("account");
   const can = useCan(), toast = useToast();
   if (!data) return <Page title="Platform">{error ? <Notice>{error}</Notice> : <Loading />}</Page>;
   const p = data.platforms.find((x) => x.id === id);
+  if (p && one) return <AccountPage p={p} id={one} />;
   if (!p) return <Empty title="This platform does not exist" action={<Link to="/platforms" className="btn">Platforms</Link>}>It may have been removed.</Empty>;
   const act = async (path: string, done: string) => { try { await post(path); if (done) toast(done); reload(); } catch (e) { toast((e as Error).message, true); } };
   const s = p.last, busy = running(s);
@@ -238,10 +259,11 @@ export function PlatformPage({ id }: { id: number }) {
       {busy && <section className="panel running"><h2>{s!.status === "queued" ? "The scan starts in a moment" : s!.total > 1 ? `Scanning ${Math.min(s!.done + 1, s!.total)} of ${s!.total}` : "Scanning"}</h2><p className="none">You can leave this page. The scan goes on.</p>{s!.total > 1 && <div className="bar" role="progressbar" aria-valuemin={0} aria-valuemax={s!.total} aria-valuenow={s!.done}><i style={{ width: `${(100 * s!.done) / s!.total}%` }} /></div>}</section>}
       {s?.status === "failed" && <Notice>{s.error}</Notice>}
       {!!s?.notes.length && s.status !== "failed" && <Notice tone="warn">Not everything could be scanned.{s.notes.map((n) => <div key={n.account}>{n.name}: {n.text}</div>)}</Notice>}
-      {p.summary && <section className="panel head"><div className="score"><span>Security score</span><b>{p.summary.score ?? "–"}<small> of 100</small></b><span>{p.summary.passed} of {p.summary.passed + p.summary.failed} checks are fine</span></div>
+      {s?.status === "done" && p.summary?.score === null && <Notice>The last scan looked at nothing, so it says nothing about your security. Press Edit and tick what to scan{p.config.leave_out ? `. These are left out at the moment: ${p.config.leave_out}` : ""}.</Notice>}
+      {p.summary && p.summary.score !== null && <section className="panel head"><div className="score"><span>Best practice score</span><b>{p.summary.score ?? "–"}<small> of 100</small></b><span>{p.summary.passed} of {p.summary.passed + p.summary.failed} checks are fine</span></div>
         <div className="levels">{LEVELS.map((l) => <Link key={l} to={`/findings?target=${id}&level=${l}`}><Sev level={l} /><b>{num(p.summary!.levels[l])}</b></Link>)}</div></section>}
       {p.summary && <div className="actions"><Link to={`/findings?target=${id}`} className="btn">Findings</Link><Link to={`/?target=${id}`} className="btn">Overview of this platform</Link></div>}
-      {p.size > 1 && p.summary && <Accounts p={p} />}
+      {["aws", "azure", "gcp"].includes(p.kind) && <Accounts p={p} />}
       <section className="panel"><h2>Details</h2><dl className="facts across">
         {p.kind === "aws" && <div><dt>Access</dt><dd>{p.config.auth === "role" ? `Role ${p.config.role} in ${p.config.account_id}` : p.config.auth === "keys" ? "Access key" : "The role of this server"}<span>{p.config.whole ? "The whole organisation" : "One account"}{p.config.regions ? `, only ${p.config.regions}` : ", all regions"}{p.config.leave_out && `, without ${p.config.leave_out}`}</span></dd></div>}
         {p.kind === "azure" && <div><dt>Directory</dt><dd>{p.config.tenant}<span>{p.config.whole ? "All subscriptions" : p.config.subscription}</span></dd></div>}
@@ -258,15 +280,46 @@ export function PlatformPage({ id }: { id: number }) {
 }
 
 function Accounts({ p }: { p: Platform }) {
-  const { data } = useData(() => get<(Summary & Account)[]>(`/platforms/${p.id}/accounts`), [p.id, p.last?.done, p.last?.status]);
+  const { data } = useData(() => get<(Summary & Account & { why: string; cis: Cis | null })[]>(`/platforms/${p.id}/accounts`), [p.id, p.last?.done, p.last?.status]);
   const [all, setAll] = useState(false);
-  if (!data) return null;
+  if (!data?.length) return null;
+  const closed = data.filter((a) => a.why).length;
+  const cis = data.some((a) => a.cis);
   const unit = p.kind === "azure" ? "Subscriptions" : p.kind === "gcp" ? "Projects" : "Accounts";
   return (
-    <section className="panel"><h2>{unit}</h2>
-      <div className="scroll"><table className="list tight"><thead><tr><th>Name</th><th className="num">Score</th><th className="num">Critical</th><th className="num">High</th><th className="num">Medium</th><th className="num">Low</th></tr></thead>
-        <tbody>{(all ? data : data.slice(0, 15)).map((a) => <tr key={a.id}><td className="wrap"><Link to={`/findings?target=${p.id}&account=${encodeURIComponent(a.id)}`} className="strong">{a.name}</Link>{a.id.startsWith("organizations/") ? <div className="small">Settings of the organisation itself</div> : a.id !== a.name && <div className="small">{a.id}</div>}</td><td className="num">{a.score ?? "–"}</td>{LEVELS.map((l) => <td key={l} className="num">{num(a.levels[l])}</td>)}</tr>)}</tbody></table></div>
+    <section className="panel"><h2>{unit}</h2><p className="small">{data.length - closed} scanned{closed > 0 && `, ${closed} not or only partly`}</p>
+      <div className="scroll"><table className="list tight"><thead><tr><th>Name</th><th className="num">Best practice</th>{cis && <th className="num">CIS</th>}<th className="num">Critical</th><th className="num">High</th><th className="num">Medium</th><th className="num">Low</th></tr></thead>
+        <tbody>{(all ? data : data.slice(0, 15)).map((a) => <tr key={a.id}><td className="wrap">{a.score === null ? <b>{a.name}</b> : <Link to={`/platforms/${p.id}?account=${encodeURIComponent(a.id)}`} className="strong">{a.name}</Link>}{a.id.startsWith("organizations/") ? <div className="small">Settings of the organisation itself</div> : a.id !== a.name && <div className="small">{a.id}</div>}{a.why && <div className="err">{a.why}</div>}</td><td className="num">{a.score ?? "–"}</td>{cis && <td className="num">{a.cis?.score ?? "–"}</td>}{LEVELS.map((l) => <td key={l} className="num">{num(a.levels[l])}</td>)}</tr>)}</tbody></table></div>
       {data.length > 15 && !all && <Button onClick={() => setAll(true)}>Show all {data.length}</Button>}</section>
+  );
+}
+
+type Cis = { score: number; met: number; failed: number; undecided: number };
+type Full = Summary & Account & { cis: Cis | null; benchmark: string; controls: { number: string; name: string; state: string; checks: { id: string; open: number }[] }[];
+  open: { id: string; title: string; severity: Level; area: string; why: string; fix: string[]; link: string; aws: string[]; cis: string[]; n: number; found: { name: string; region: string; detail: string; command: string }[] }[] };
+
+function AccountPage({ p, id }: { p: Platform; id: string }) {
+  const of = `target=${p.id}&account=${encodeURIComponent(id)}`;
+  const { data: a, error } = useData(() => get<Full>(`/platforms/${p.id}/account?id=${encodeURIComponent(id)}`), [p.id, id, p.last?.done]);
+  if (!a) return <Page title="Account">{error ? <Notice>{error}</Notice> : <Loading />}</Page>;
+  const failed = a.controls.filter((c) => c.state === "failed");
+  return (
+    <Page title={a.name} sub={<span className="row">{a.id !== a.name && <span>{a.id}</span>}{KINDS[p.kind]}</span>} actions={<><Link to={`/platforms/${p.id}`} className="btn">{p.name}</Link><a className="btn" href={`/internal/report.csv?${of}`}>Spreadsheet</a><a className="btn" href={`/internal/report.html?${of}`} target="_blank" rel="noreferrer">Report to print</a></>}>
+      <section className="panel head three"><div className="score"><span>Best practice score</span><b>{a.score ?? "–"}<small> of 100</small></b><span>{a.passed} of {a.passed + a.failed} checks are fine</span></div>
+        {a.cis && <div className="score"><span>CIS score</span><b>{a.cis.score}<small> of 100</small></b><span>{a.cis.met} of {a.cis.met + a.cis.failed} controls are met</span></div>}
+        <div className="levels">{LEVELS.map((l) => <Link key={l} to={`/findings?${of}&level=${l}`}><Sev level={l} /><b>{num(a.levels[l])}</b></Link>)}</div></section>
+      <p className="small">The best practice score covers all checks, and serious ones weigh more.{a.cis && ` The CIS score is the share of controls of the ${a.benchmark} that are met. ${a.cis.undecided} more are not counted, because a person has to check them or there was nothing to look at. It is not a certification.`}</p>
+      <section className="panel"><h2>What to fix</h2>{a.open.length === 0 ? <p className="none">Nothing is open.</p> : <><p className="small">The most serious first. Open one to see the steps.</p>
+        <div className="remedies">{a.open.map((c) => <details key={c.id}><summary><Sev level={c.severity} /><b>{c.title}</b><span>{num(c.n)} open</span></summary>
+          <div><p>{c.why}</p><h3>How to fix it</h3><ol>{c.fix.map((x) => <li key={x}>{x}</li>)}</ol>
+            {c.link && <p><a href={c.link} target="_blank" rel="noreferrer">{p.kind === "aws" ? "AWS" : KINDS[p.kind]} documentation for this</a></p>}
+            <h3>Where</h3><ul>{c.found.map((f, i) => <li key={i}><b>{f.name}</b>{f.region !== "global" && `, ${f.region}`}. {f.detail}{f.command && <Command text={f.command} />}</li>)}</ul>
+            {c.found.some((f) => f.command) && <p className="small">Look at each command before you run it. Words in capitals are for you to fill in.</p>}
+            <p><Link to={`/findings/${c.id}?${of}`}>{c.n > c.found.length ? `All ${num(c.n)}, and accepting a risk` : "Accept a risk, or see what was fixed"}</Link></p>
+            {c.aws.length + c.cis.length > 0 && <div className="refs">{c.aws.map((n) => <span key={n} className="tag">AWS {n}</span>)}{c.cis.map((n) => <span key={n} className="tag">CIS {n}</span>)}</div>}</div></details>)}</div></>}</section>
+      {failed.length > 0 && <section className="panel"><h2>CIS controls that are not met</h2><div className="scroll"><table className="list tight"><thead><tr><th>Control</th><th>About</th><th className="num">Open</th></tr></thead>
+        <tbody>{failed.map((c) => <tr key={c.number}><td>{c.number}</td><td className="wrap">{c.name}</td><td className="num">{num(c.checks.reduce((n, x) => n + x.open, 0))}</td></tr>)}</tbody></table></div></section>}
+    </Page>
   );
 }
 

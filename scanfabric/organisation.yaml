@@ -1,7 +1,7 @@
   OrganizationRoot:
     Type: String
-    AllowedPattern: "^(ou-[a-z0-9]{4,32}-[a-z0-9]{8,32}|r-[a-z0-9]{4,32})$"
-    Description: The ID of the root of your organisation, such as r-ab12, or of an organisational unit to cover only that part.
+@@ROOT@@    AllowedPattern: "^(ou-[a-z0-9]{4,32}-[a-z0-9]{8,32}|r-[a-z0-9]{4,32})$"
+    Description: The ID of the root of your organisation, such as r-ab12. It is at the top of the tree in AWS Organizations. Or of an organisational unit to cover only that part.
 Resources:
   Members:
     Type: AWS::CloudFormation::StackSet

@@ -64,6 +64,7 @@ class PlatformIn(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     config: dict[str, str | bool | None]
     secrets: dict[str, str] = {}
+    id: int | None = None  # when testing a change: whose saved secrets to use
 
 
 class ScheduleIn(BaseModel):
@@ -485,12 +486,12 @@ def create_app(store: Store | None = None, clock: bool = True) -> FastAPI:
 
     # ---- reports ---------------------------------------------------------------------------------
     @app.get("/internal/report.csv")
-    def csv_report(target: int | None = None, me: dict = Depends(reader)):
-        return Response(report.as_csv(store, me["org_id"], chosen(target, me), shows_cis(me["org"])), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="findings-{time.strftime("%Y-%m-%d")}.csv"'})
+    def csv_report(target: int | None = None, account: str = "", me: dict = Depends(reader)):
+        return Response(report.as_csv(store, me["org_id"], chosen(target, me), shows_cis(me["org"]), account if target else ""), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="findings-{time.strftime("%Y-%m-%d")}.csv"'})
 
     @app.get("/internal/report.html")
-    def html_report(target: int | None = None, me: dict = Depends(reader)):
-        return Response(report.as_html(store, me["org"], platform(target, me) if target else None, shows_cis(me["org"])), media_type="text/html; charset=utf-8",
+    def html_report(target: int | None = None, account: str = "", me: dict = Depends(reader)):
+        return Response(report.as_html(store, me["org"], platform(target, me) if target else None, shows_cis(me["org"]), account if target else ""), media_type="text/html; charset=utf-8",
                         headers={"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"})
 
     # ---- platforms ----------------------------------------------------------------------------------
@@ -511,13 +512,30 @@ def create_app(store: Store | None = None, clock: bool = True) -> FastAPI:
         rows = store.all("SELECT * FROM targets WHERE org_id=? ORDER BY kind, name", me["org_id"])
         return {"platforms": [shown_platform(t, me) for t in rows], "limits": plans.limits(store, me["org"]), "used": plans.used(store, me["org_id"])}
 
+    def cis_of(me: dict, tid: int, account: str) -> dict | None:
+        return benchmark.score(report.controls(store, me["org_id"], tid, account)) if shows_cis(me["org"]) else None
+
+    @app.get("/internal/platforms/{tid}/account")
+    def account_page(tid: int, id: str, me: dict = Depends(reader)):
+        """One account: its scores, and everything that is open with the steps to fix it."""
+        kind = platform(tid, me)["kind"]
+        known = store.one("SELECT max(account_name) AS name FROM results WHERE target_id=? AND account=?", tid, id)
+        if not known["name"]:
+            raise HTTPException(404, "This account has not been scanned.")
+        controls = report.controls(store, me["org_id"], tid, id) if kind == "aws" and shows_cis(me["org"]) else []
+        return {"id": id, "name": known["name"], "kind": kind, **summary(store, me["org_id"], tid, id), "cis": benchmark.score(controls), "benchmark": f"{benchmark.NAME} {benchmark.VERSION}" if controls else "",
+                "controls": [c for c in controls if c["state"] in ("failed", "met")], "open": report.to_fix(store, me["org_id"], tid, id, shows_cis(me["org"]))}
+
     @app.get("/internal/platforms/{tid}/accounts")
     def accounts(tid: int, me: dict = Depends(reader)):
         """How each account of a platform stands, the worst first."""
         platform(tid, me)
+        last = store.one("SELECT notes FROM scans WHERE target_id=? AND status IN ('done','failed') ORDER BY id DESC LIMIT 1", tid)
+        why = {n["account"]: n for n in json.loads(last["notes"])} if last else {}
         rows = store.all("SELECT account, max(account_name) AS name FROM results WHERE target_id=? GROUP BY account", tid)
-        out = [{"id": r["account"], "name": r["name"], **summary(store, me["org_id"], tid, r["account"])} for r in rows]
-        return sorted(out, key=lambda a: (-a["levels"]["critical"], -a["levels"]["high"], a["name"].lower()))
+        out = [{"id": r["account"], "name": r["name"], "why": why.pop(r["account"], {}).get("text", ""), **summary(store, me["org_id"], tid, r["account"]), "cis": cis_of(me, tid, r["account"])} for r in rows]
+        out += [{"id": n["account"], "name": n["name"], "why": n["text"], "score": None, "cis": None, "levels": dict.fromkeys(SEVERITIES, 0)} for n in why.values()]
+        return sorted(out, key=lambda a: (not a["why"], -a["levels"]["critical"], -a["levels"]["high"], a["name"].lower()))
 
     @app.get("/internal/connect")
     def connect_help(request: Request, me: dict = Depends(maintainer)):
@@ -527,7 +545,7 @@ def create_app(store: Store | None = None, clock: bool = True) -> FastAPI:
                 "secure": address(request).startswith("https://"), "checks": {k: sum(c.provider == k for c in ALL.values()) for k in KINDS}}
 
     @app.get("/internal/aws-role.yaml")
-    def role_template(whole: bool = False, principal: str = "", me: dict = Depends(maintainer)):
+    def role_template(whole: bool = False, principal: str = "", account: str = "", me: dict = Depends(maintainer)):
         """`principal` is the customer's own user, when this service signs in with a key of that user."""
         principal = principal.strip()
         if principal and not aws.PRINCIPAL.fullmatch(principal):
@@ -537,7 +555,13 @@ def create_app(store: Store | None = None, clock: bool = True) -> FastAPI:
             if not who:  # AWS refuses a role that nobody may use, so there is nothing useful to download
                 raise HTTPException(409, "This server has no AWS role yet, so the template would not say who may use the role. The page for connecting AWS shows how to add one.")
             principal = who["arn"]
-        return Response(aws.template(principal, me["org"]["external_id"], whole), media_type="application/yaml", headers={"Content-Disposition": f'attachment; filename="scan-{"organisation" if whole else "role"}.yaml"'})
+        at = ""
+        if whole:  # when the management account is connected already, the root can be filled in
+            for t in store.all("SELECT * FROM targets WHERE org_id=? AND kind='aws' ORDER BY id DESC LIMIT 3", me["org_id"]):
+                at = at or aws.root(json.loads(t["config"]), store.unseal(t["secrets"]), me["org"]["external_id"])
+            if not at and re.fullmatch(r"\d{12}", account):  # the first stack is there, but the platform is not connected yet
+                at = aws.root({"auth": "role", "account_id": account, "role": aws.ROLE}, {}, me["org"]["external_id"])
+        return Response(aws.template(principal, me["org"]["external_id"], whole, at), media_type="application/yaml", headers={"Content-Disposition": f'attachment; filename="scan-{"members" if whole else "role"}.yaml"'})
 
     def looked_at(body: PlatformIn, me: dict, old: dict | None = None) -> tuple[dict, dict, dict]:
         m, own = providers.module(body.kind), me["org"]["plan"] == plans.OWN
@@ -553,7 +577,10 @@ def create_app(store: Store | None = None, clock: bool = True) -> FastAPI:
 
     @app.post("/internal/platforms/test")
     def try_platform(body: PlatformIn, me: dict = Depends(maintainer)):
-        return looked_at(body, me)[2]
+        old = platform(body.id, me) if body.id else None
+        if old and old["kind"] != body.kind:
+            raise HTTPException(400, "Connect it as a new platform instead.")
+        return looked_at(body, me, old)[2]
 
     @app.post("/internal/platforms")
     def add_platform(body: PlatformIn, me: dict = Depends(maintainer)):
