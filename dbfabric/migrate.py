@@ -269,6 +269,11 @@ def group_plans(target: Connector, plans: list[Plan]) -> list[list[Plan]]:
     return groups
 
 
+def weight(rows: list) -> int:
+    """About how many bytes these rows are on their way to a database."""
+    return sum(30 + sum(4 if v is None else 8 + (len(v) if isinstance(v, (str, bytes)) else len(json.dumps(v, default=str)) if isinstance(v, (dict, list)) else 8) for v in r) for r in rows)
+
+
 class Runner:
     def __init__(self, store: Store, pool: Pool, finished: Callable[[int], None] | None = None):
         """`finished` is called with the run's id whenever a run ends, however it ends."""
@@ -456,7 +461,7 @@ class Runner:
                 for rows in self._rows(source, schema, p):
                     state["read"] += len(rows)
                     if self.store.host:
-                        self.store.host.spend(len(rows))
+                        self.store.host.spend(len(rows), weight(rows))
                     if p.mode == "upsert":
                         w.upsert(p.ref, rows, p.keys)
                     else:

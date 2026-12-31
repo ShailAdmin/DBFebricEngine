@@ -5,8 +5,8 @@ import { day, Included, type Limits, money, num, type Payment, type PlanRow, pri
 
 type Session = { user: string | null; must_change: boolean; setup: boolean; company: string; version: string; waiting: number };
 type State = "trial" | "active" | "late" | "stopped" | "paused" | "pending";
-type OrgRow = { id: number; slug: string; name: string; state: State; plan: string; plan_name: string; until: number | null; trial: number; contact: string; email: string; phone: string; created: number; api_calls: number; rows: number };
-type OrgFull = OrgRow & { status: string; notes: string; address: string; extra: Limits; plan_limits: Limits; usage: { month: string; api_calls: number; rows: number }[]; payments: Payment[]; counts: Record<string, number> | null };
+type OrgRow = { id: number; slug: string; name: string; state: State; plan: string; plan_name: string; until: number | null; trial: number; contact: string; email: string; phone: string; created: number; api_calls: number; rows: number; data: number };
+type OrgFull = OrgRow & { status: string; notes: string; address: string; extra: Limits; plan_limits: Limits; usage: { month: string; api_calls: number; rows: number; data: number }[]; payments: Payment[]; counts: Record<string, number> | null };
 type Plans = { plans: PlanRow[]; limits: { id: string; label: string }[] };
 type Ask = { id: number; at: number; kind: "plan" | "approve" | "contact"; org_id: number | null; name: string; email: string; phone: string; company: string; plan: string; message: string; done: number | null; done_by: string | null };
 const STATE: Record<State, [string, string]> = { trial: ["live", "On trial"], active: ["good", "Active"], late: ["warn", "Past its end date"], stopped: ["bad", "Stopped"], paused: ["off", "Paused by you"], pending: ["warn", "Waits for approval"] };
@@ -93,9 +93,9 @@ function Customers() {
       {(!settings.public_url || !settings.mail.enabled) && <Notice tone="warn">Before customers can sign up, enter the address of this service and a mail account under <Link to="/operator/settings">Service settings</Link>.</Notice>}
       {orgs.length === 0 ? <Empty title="No customers yet">Add one yourself, or open sign-up under Service settings so that customers can create their own account.</Empty> : <>
         {orgs.length > 8 && <Input className="find" type="search" aria-label="Find a customer" placeholder="Find a customer" value={q} onChange={(e) => setQ(e.target.value)} />}
-        <div className="scroll"><table className="list"><thead><tr><th>Organisation</th><th>Status</th><th>Plan</th><th>Until</th><th>API calls this month</th><th>Rows copied this month</th><th>Contact</th></tr></thead>
+        <div className="scroll"><table className="list"><thead><tr><th>Organisation</th><th>Status</th><th>Plan</th><th>Until</th><th>API calls this month</th><th>Rows copied</th><th>Data sent</th><th>Contact</th></tr></thead>
           <tbody>{shown.map((o) => <tr key={o.id}><td><Link to={`/operator/customers/${o.id}`} className="strong">{o.name}</Link><div className="small">/o/{o.slug}</div></td><td><Badge state={o.state} /></td><td>{o.plan_name}</td>
-            <td>{o.until ? day(o.until) : <span className="none">No end date</span>}</td><td>{num(o.api_calls)}</td><td>{num(o.rows)}</td><td>{o.contact}<div className="small">{o.email}</div></td></tr>)}</tbody></table></div></>}
+            <td>{o.until ? day(o.until) : <span className="none">No end date</span>}</td><td>{num(o.api_calls)}</td><td>{num(o.rows)}</td><td className="nowrap">{num(o.data)} GB</td><td>{o.contact}<div className="small">{o.email}</div></td></tr>)}</tbody></table></div></>}
       {adding && <AddCustomer plans={plans} onClose={() => setAdding(false)} />}
     </Page>
   );
@@ -149,7 +149,7 @@ function Customer({ id }: { id: number }) {
       <div className="split">
         <div className="form">
           <section className="panel"><h2>Use by month</h2>
-            {o.usage.length === 0 ? <p className="none">Nothing used yet.</p> : <table className="list tight"><thead><tr><th>Month</th><th>API calls</th><th>Rows copied</th></tr></thead><tbody>{o.usage.map((u) => <tr key={u.month}><td>{new Date(u.month + "-15").toLocaleDateString(undefined, { month: "long", year: "numeric" })}</td><td>{num(u.api_calls)}</td><td>{num(u.rows)}</td></tr>)}</tbody></table>}</section>
+            {o.usage.length === 0 ? <p className="none">Nothing used yet.</p> : <table className="list tight"><thead><tr><th>Month</th><th>API calls</th><th>Rows copied</th><th>Data sent</th></tr></thead><tbody>{o.usage.map((u) => <tr key={u.month}><td>{new Date(u.month + "-15").toLocaleDateString(undefined, { month: "long", year: "numeric" })}</td><td>{num(u.api_calls)}</td><td>{num(u.rows)}</td><td>{num(u.data)} GB</td></tr>)}</tbody></table>}</section>
           <section className="panel"><h2>Payments</h2>
             {o.payments.length === 0 ? <p className="none">No payments recorded.</p> : <table className="list tight"><thead><tr><th>Recorded</th><th>Amount</th><th>Reference</th><th>Until</th><th>By</th></tr></thead><tbody>{o.payments.map((p) => <tr key={p.id}><td>{day(p.at)}</td><td>{money(p.amount, p.currency)}</td><td className="wrap">{p.reference}</td><td>{p.until ? day(p.until) : ""}</td><td>{p.actor}</td></tr>)}</tbody></table>}</section>
         </div>

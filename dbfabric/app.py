@@ -1020,6 +1020,8 @@ def create_app(store: Store | None = None) -> FastAPI:
 
     @app.post("/internal/migrations/preview")
     def preview_migration(body: PreviewIn, _: dict = Depends(user)):
+        if host:
+            host.may_look()
         return reach(body.source_id, lambda source: reach(body.target_id, lambda target: runner.preview(source, target, body.spec, body.table)))
 
     @app.post("/internal/migrations/{mid}/run")
@@ -1167,6 +1169,8 @@ def create_app(store: Store | None = None) -> FastAPI:
     @app.post("/internal/endpoints/try")
     def try_endpoint(body: TryIn, _: dict = Depends(user)):
         serve.check(body.method, body.path, body.spec)
+        if host and (stopped := host.count_call()):
+            raise HTTPException(stopped[1], stopped[0])
         begun = time.perf_counter()
         try:
             result, count = reach(body.connection_id, lambda c: serve.execute(c, body.spec, body.values))

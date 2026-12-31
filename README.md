@@ -234,7 +234,7 @@ sudo certbot --nginx -d app.example.com
 
 **Plans and payment.** An operator adds customers, or they sign up at `/signup`. You choose whether anybody can sign up, whether you approve each one, or whether sign-up is closed. The app takes no payments itself: record each payment on the customer's page, and it extends the plan. Customers get an email before their plan ends. After the last day there are 7 more days, then migrations and APIs stop. Nothing is deleted.
 
-**Limits.** Users, databases, migrations, endpoints, live syncs, migrations at the same time, API calls and copied rows per month, and single sign-on. At a limit, more is refused with a message.
+**Limits.** Users, databases, migrations, endpoints, live syncs, migrations at the same time, API calls, copied rows and data sent out per month, and single sign-on. Data sent out is an estimate of what is written to target databases, plus the requests and answers of APIs and of the pages that show data. It limits what AWS and others charge for outgoing traffic, so a copy that fails still counts. Trying an endpoint counts as an API call. At a limit, more is refused with a message.
 
 **What customers can't reach.** Connections to private, loopback and cloud metadata addresses are refused by the app, and again by a firewall rule for the service's own system user when `nftables` is installed. Files on the server can't be used as databases. To allow an internal network, such as a mail server on this machine, set `DBFABRIC_ALLOW_NETWORKS` in `/etc/dbfabric-saas.env` and restart. Every customer can then reach it too.
 

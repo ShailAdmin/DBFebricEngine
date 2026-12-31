@@ -22,7 +22,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from . import COMPANY, __version__, notify, security
-from .cloud import DAY, LIMITS, SLUG, WEB, Cloud, this_month, tidy_limits
+from .cloud import DAY, LIMITS, SLUG, WEB, Cloud, in_gb, this_month, tidy_limits
 
 log = logging.getLogger("dbfabric.cloud")
 COOKIE = "dbfabric_operator"
@@ -392,10 +392,10 @@ def create_front(cloud: Cloud) -> FastAPI:
     def orgs(_: dict = Depends(operator)):
         for org in list(cloud.orgs.values()):
             org.flush()
-        out = db.all("SELECT o.id, o.slug, o.name, o.status, o.plan, p.name AS plan_name, o.until, o.trial, o.contact, o.email, o.phone, o.created, coalesce(u.api_calls, 0) AS api_calls, coalesce(u.rows, 0) AS rows "
+        out = db.all("SELECT o.id, o.slug, o.name, o.status, o.plan, p.name AS plan_name, o.until, o.trial, o.contact, o.email, o.phone, o.created, coalesce(u.api_calls, 0) AS api_calls, coalesce(u.rows, 0) AS rows, coalesce(u.data, 0) AS data "
                      "FROM orgs o JOIN plans p ON p.id=o.plan LEFT JOIN usage u ON u.org_id=o.id AND u.month=? WHERE o.status<>'closed' ORDER BY o.name COLLATE NOCASE", this_month())
         for o in out:
-            o["state"] = state_of(o)
+            o["state"], o["data"] = state_of(o), in_gb(o["data"])
         return out
 
     @app.get("/platform/orgs/{oid}")

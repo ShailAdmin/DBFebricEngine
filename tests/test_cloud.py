@@ -228,7 +228,7 @@ def test_a_new_month_starts_from_zero(cloud, operator, monkeypatch):
     o = org(cloud, operator, "Alpha", "free").org
     o.spend(5)
     monkeypatch.setattr("dbfabric.cloud.this_month", lambda now=None: "2031-01")
-    assert o.count_call() is None and o.used == {"api_calls": 1, "rows": 0}
+    assert o.count_call() is None and o.used == {"api_calls": 1, "rows": 0, "data": 0}
     assert cloud.db.one("SELECT rows FROM usage WHERE month<>'2031-01'")["rows"] == 5
 
 
@@ -570,3 +570,80 @@ def test_a_test_service_lets_people_sign_up_without_email(monkeypatch, tmp_path)
         assert c.put("/platform/settings", json={**s, "confirm_email": True}).status_code == 400  # no mail account yet
         assert c.put("/platform/settings", json={**s, "mode": "closed"}).status_code == 200
         assert c.post("/platform/signup", json={"company": "Beta", "name": "Bo", "email": "bo@beta.example"}).status_code == 403
+
+
+def test_data_sent_out_is_counted_and_limited(cloud, operator, tmp_path):
+    a = org(cloud, operator, "Alpha", "starter")
+    db = tmp_path / "a.db"
+    people_db(db, 30)
+    source, target = add_db(a, db), add_db(a, tmp_path / "b.db", "two")
+    a.org.flush()
+    before = a.org.used["data"]
+    r = a.get("/internal/connections")
+    a.org.flush()
+    assert a.org.used["data"] - before == len(r.content)
+    mid = migrate(a, source, target)
+    a.org.flush()
+    before = a.org.used["data"]
+    assert run(a, mid)["status"] == "done"
+    a.org.flush()
+    assert 30 * 40 < a.org.used["data"] - before < 30 * 40 + 5000
+    # Undone rows are given back, the bytes were sent all the same
+    rows, before = a.org.used["rows"], a.org.used["data"]
+    a.org.spend(10, 5000)
+    a.org.spend(-10)
+    assert (a.org.used["rows"], a.org.used["data"]) == (rows, before + 5000)
+    # A batch that does not fit is refused, and a used-up limit stops copies, API calls and trying
+    a.org.used["data"] = 10 * 10**9 - 100
+    assert "more data than your plan includes" in run(a, mid)["tables"]
+    a.org.used["data"] = 10 * 10**9
+    assert "GB of data" in run(a, mid).json()["detail"]
+    message, status = a.org.count_call()
+    assert status == 429 and "10 GB of data" in message
+    assert a.get("/internal/session").status_code == 200
+    a.org.flush()
+    assert next(x for x in a.get("/internal/plan").json()["limits"] if x["id"] == "data")["used"] == 10
+    # The operator can agree on more
+    assert operator.put(f"/platform/orgs/{a.id}", json={"extra": {"data": 20}}).status_code == 200
+    assert a.org.count_call() is None
+
+
+def test_an_installed_service_gets_the_data_limit(tmp_path, monkeypatch):
+    from dbfabric.cloud import Cloud
+    from dbfabric.store import Store
+    monkeypatch.setenv("DBFABRIC_DATA", str(tmp_path))
+    first = Cloud(tmp_path)
+    for p in first.plans():  # what 1.8.0 left behind, with one plan changed and one added by the operator
+        limits = {k: v for k, v in p["limits"].items() if k != "data"}
+        if p["id"] == "starter":
+            limits["rows"] = 777
+        first.db.run("UPDATE plans SET limits=? WHERE id=?", json.dumps(limits), p["id"])
+    first.db.run("INSERT INTO plans SELECT 'own', 'Own', '', 1, 1, 'INR', 0, limits, 1, 9 FROM plans WHERE id='free'")
+    first.db.run("ALTER TABLE usage DROP COLUMN data")
+    for _ in range(2):
+        again = Cloud(tmp_path)
+        got = {p["id"]: p["limits"] for p in again.plans()}
+        assert {k: v["data"] for k, v in got.items()} == {"free": 1, "starter": 10, "business": 100, "enterprise": None, "own": None}
+        assert got["starter"]["rows"] == 777
+        assert "data" in {c["name"] for c in Store(tmp_path / "platform").all("PRAGMA table_info(usage)")}
+
+
+def test_heavy_live_syncs_wait_for_each_other(cloud, operator, tmp_path, monkeypatch):
+    from dbfabric import sync
+    a = org(cloud, operator, "Alpha")
+    monkeypatch.setattr(sync, "MOST_WHOLE", 50)
+    people_db(tmp_path / "a.db", 30)
+    source = add_db(a, tmp_path / "a.db")
+    mids = []
+    for n in range(2):
+        r = a.post("/internal/migrations", json={"name": f"m{n}", "source_id": source, "target_id": add_db(a, tmp_path / f"t{n}.db", f"t{n}"),
+                                                 "spec": {"tables": [{"source": "people", "target": "people", "mode": "upsert", "keys": ["id"], "filters": [], "columns": None}]}})
+        mids.append(r.json()["id"])
+        assert a.put(f"/internal/migrations/{mids[-1]}/sync", json={"seconds": 1, "deletes": False, "sweep": 5}).status_code == 200
+        end = time.monotonic() + 10
+        while time.monotonic() < end and not ((s := a.get(f"/internal/migrations/{mids[-1]}/sync").json()) and (s["last_ok"] or s["error"])):
+            time.sleep(0.05)
+    assert sqlite3.connect(tmp_path / "t0.db").execute("SELECT count(*) FROM people").fetchone()[0] == 30
+    assert "as a whole" in s["error"]  # 30 rows of the first and 30 of this one are more than 50
+    for mid in mids:
+        a.delete(f"/internal/migrations/{mid}/sync")

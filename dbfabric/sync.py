@@ -15,20 +15,21 @@ import logging
 import threading
 import time
 from collections.abc import Callable
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from typing import Any
 
 from . import changes
 from . import types as T
 from .connectors import Connector, ConnectorError, TableRef, explain
 from .connectors.sql import _key
-from .migrate import BATCH, Cancelled, Plan, Runner, build_plans, group_plans
+from .migrate import BATCH, Cancelled, Plan, Runner, build_plans, group_plans, weight
 from .store import Store
 
 log = logging.getLogger("dbfabric.sync")
 MOST_SYNCS = 20           # each one holds a thread and two connections
 MOST_WHOLE = 500_000      # rows of a table that has to be compared as a whole
 MOST_KEYS = 2_000_000     # rows of a table whose deleted rows are looked for
+HEAVY = threading.BoundedSemaphore(4)  # hosted service: rounds that read whole tables, for all organisations together
 REPORT_AFTER = 3          # rounds in a row that fail before anyone is told
 SAFE_KEYS = {"integer", "string", "text", "uuid", "date", "boolean", "decimal"}  # come back from every database exactly as written
 
@@ -83,6 +84,7 @@ class Syncer:
         self.store, self.runner, self.pool, self.report = store, runner, runner.pool, report
         self.watches: dict[int, Watch] = {}
         self.lock = threading.RLock()
+        self.heavy = threading.Lock()  # hosted service: only one round of an organisation reads whole tables at a time
 
     # ---- turning on and off ----------------------------------------------
     def start(self, mid: int, settings: dict, actor: str) -> None:
@@ -178,13 +180,17 @@ class Syncer:
                     versions, secrets = [r.get("updated") for r in rows], [s for r in rows for s in r.get("secret_values", [])]
                     source, target = self.pool.job(w.row["source_id"]), self.pool.job(w.row["target_id"])
                     plans = self._prepare(w, source, target)
-                self._round(w, source, target, plans)
+                heavy = self._is_heavy(w, source, plans)
+                with self._turn(w, heavy):
+                    begun = time.monotonic()
+                    self._round(w, source, target, plans)
                 took = time.monotonic() - begun
                 w.state.update(state="watching", last_ok=time.time(), took=round(took, 2), failures=0, error=None)
                 if reported:
                     reported = False
                     self._tell(mid, True, "")
-                pause = max(seconds, took if all(p.changed for p in plans) and source.can_sort else took * 3)  # leave the source room for its own work
+                # Leave the source room for its own work, and on a shared server the other customers too
+                pause = max(seconds, took * ((12 if heavy else 3) if self.store.host else 3 if heavy else 1))
             except Cancelled:
                 break
             except Exception as exc:
@@ -231,6 +237,27 @@ class Syncer:
         w.seen.clear()  # another program may have changed the target while we were away
         return plans
 
+    def _is_heavy(self, w: Watch, source: Connector, plans: list[Plan]) -> bool:
+        """Whether the next round reads whole tables."""
+        return not (all(p.changed for p in plans) and source.can_sort) or w.settings["deletes"] and time.monotonic() - w.swept >= w.settings["sweep"] * 60
+
+    @contextmanager
+    def _turn(self, w: Watch, heavy: bool):
+        """On the shared server, rounds that read whole tables wait for each other."""
+        if not (heavy and self.store.host):
+            yield
+            return
+        with ExitStack() as stack:
+            for lock in (self.heavy, HEAVY):
+                while not lock.acquire(timeout=0.5):
+                    w.check()
+                stack.callback(lock.release)
+            yield
+
+    def _remembered(self, but: dict | None) -> int:
+        """Rows that the live syncs of this organisation keep in memory, without one table."""
+        return sum(len(d) for w in list(self.watches.values()) for d in list(w.seen.values()) if d is not but)
+
     def _round(self, w: Watch, source: Connector, target: Connector, plans: list[Plan]) -> None:
         if self.store.host:
             self.store.host.may_copy()
@@ -273,6 +300,8 @@ class Syncer:
                     total += len(rows)
                     if p.changed is None and total > MOST_WHOLE:
                         raise ConnectorError(f"{p.source} has more than {MOST_WHOLE:,} rows. In the mapping, choose a column that shows what changed.")
+                    if p.changed is None and self.store.host and total + self._remembered(old) > MOST_WHOLE:
+                        raise ConnectorError(f"The live syncs of your organisation compare more than {MOST_WHOLE:,} rows as a whole. In the mapping of {p.source}, choose a column that shows what changed.")
                     fresh = []
                     for r in rows:
                         k, d = _digest(_key(r[i] for i in at)), _digest(r)
@@ -284,7 +313,7 @@ class Syncer:
                         if writer is None:
                             writer = stack.enter_context(target.writer())
                         if self.store.host:
-                            self.store.host.spend(len(fresh))
+                            self.store.host.spend(len(fresh), weight(fresh))
                             spent.append(len(fresh))
                         writer.upsert(p.ref, fresh, p.keys)
                         done += len(fresh)
@@ -314,14 +343,15 @@ class Syncer:
         only = dataclasses.replace(p, ref=TableRef(p.ref.schema, p.ref.name, cols), read_columns=[r for r, c in zip(p.read_columns, p.ref.columns) if c.name in p.keys],
                                    alter={k: v for k, v in p.alter.items() if k in p.keys}, passes=[p.filters])
         names = only.ref.names
+        most = MOST_WHOLE if self.store.host else MOST_KEYS
 
         def there() -> set[bytes]:
             out: set[bytes] = set()
             for rows in self.runner._rows(source, schema, only):
                 w.check()
                 out.update(_digest(_key(r)) for r in rows)
-                if len(out) > MOST_KEYS:
-                    raise LookupError(f"Deleted rows are not looked for, because the table has more than {MOST_KEYS:,} rows.")
+                if len(out) > most:
+                    raise LookupError(f"Deleted rows are not looked for, because the table has more than {most:,} rows.")
             return out
         try:
             held, extra, total = there(), {}, 0
