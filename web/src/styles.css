@@ -322,3 +322,4 @@ dialog .panel.narrow { border: 0; padding: 0; max-width: none; }
 @media (max-width: 480px) { .signin .address { flex-wrap: wrap; } }
 
 .panel .keybox { flex-wrap: nowrap; } .panel .keybox .field { flex: 1; min-width: 0; } .panel .keybox .btn { margin-top: 27px; flex: none; }
+.nowrap { white-space: nowrap; }

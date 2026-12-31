@@ -38,8 +38,10 @@ WEB = Path(__file__).parent / "static"
 # What a plan can limit. The ones with a table are counted in the organisation's own database.
 LIMITS = {
     "users": ("users", "users"), "databases": ("database connections", "connections"), "migrations": ("migrations", "migrations"), "endpoints": ("API endpoints", "endpoints"),
-    "api_calls": ("API calls a month", ""), "rows": ("rows copied a month", ""), "syncs": ("live syncs", ""), "jobs": ("migrations running at once", ""),
+    "api_calls": ("API calls a month", ""), "rows": ("rows copied a month", ""), "data": ("GB of data sent out a month", ""), "syncs": ("live syncs", ""), "jobs": ("migrations running at once", ""),
 }
+GB = 10**9
+NOTHING = {"api_calls": 0, "rows": 0, "data": 0}  # what is counted each month. Data is counted in bytes, and its limit is in GB
 TABLES = {k: t for k, (_, t) in LIMITS.items() if t}
 AT_ONCE = 24          # requests of one organisation answered at the same time, so that it cannot hold up the others
 EMAILS_A_DAY = 300    # through the service's own mail account, for each organisation
@@ -54,7 +56,7 @@ CREATE TABLE IF NOT EXISTS orgs (id INTEGER PRIMARY KEY, slug TEXT UNIQUE NOT NU
   plan TEXT NOT NULL REFERENCES plans(id), extra TEXT NOT NULL DEFAULT '{}', until REAL, trial INTEGER NOT NULL DEFAULT 0, contact TEXT NOT NULL, email TEXT NOT NULL,
   phone TEXT NOT NULL DEFAULT '', notes TEXT NOT NULL DEFAULT '', told TEXT NOT NULL DEFAULT '{}', created REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS usage (org_id INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE, month TEXT NOT NULL, api_calls INTEGER NOT NULL DEFAULT 0,
-  rows INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (org_id, month));
+  rows INTEGER NOT NULL DEFAULT 0, data INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (org_id, month));
 CREATE TABLE IF NOT EXISTS payments (id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE, at REAL NOT NULL, amount REAL NOT NULL,
   currency TEXT NOT NULL, reference TEXT NOT NULL, plan TEXT NOT NULL, until REAL, actor TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS signups (token TEXT PRIMARY KEY, email TEXT NOT NULL, data TEXT NOT NULL, created REAL NOT NULL, expires REAL NOT NULL);
@@ -69,6 +71,10 @@ def this_month(now: float | None = None) -> str:
 
 def next_month(now: float | None = None) -> str:
     return "1 " + calendar.month_name[time.gmtime(now or time.time()).tm_mon % 12 + 1]
+
+
+def in_gb(n: int) -> float:
+    return round(n / GB, 2)
 
 
 def tidy_limits(given: Any, partial: bool = False) -> dict:
@@ -100,7 +106,8 @@ class Org:
         self.app = None
         self.busy = 0          # requests being answered
         self.turns = 0         # migrations running now
-        self.month, self.used, self.unsaved = "", {"api_calls": 0, "rows": 0}, {"api_calls": 0, "rows": 0}
+        self.month, self.used, self.unsaved = "", dict(NOTHING), dict(NOTHING)
+        self.wire = self.wire_counted = 0  # bytes of requests and answers. The first is only touched on the event loop
         self.mails: list[float] = []
         self.reload()
         self._month()
@@ -135,23 +142,34 @@ class Org:
 
     def _month(self) -> None:
         """Start counting from zero in a new month. Call with the lock held, or before anyone else can see this."""
+        wire = self.wire
+        self._add("data", wire - self.wire_counted)
+        self.wire_counted = wire
         now = this_month()
         if now != self.month:
             if self.month:
                 self._write()
-            row = self.cloud.db.one("SELECT api_calls, rows FROM usage WHERE org_id=? AND month=?", self.id, now)
-            self.month, self.used = now, dict(row) if row else {"api_calls": 0, "rows": 0}
+            row = self.cloud.db.one("SELECT api_calls, rows, data FROM usage WHERE org_id=? AND month=?", self.id, now)
+            self.month, self.used = now, dict(row) if row else dict(NOTHING)
 
     def _write(self) -> None:
         if any(self.unsaved.values()):
-            self.cloud.db.run("INSERT INTO usage(org_id, month, api_calls, rows) VALUES (?,?,?,?) ON CONFLICT(org_id, month) DO UPDATE SET "
-                              "api_calls=api_calls+excluded.api_calls, rows=rows+excluded.rows", self.id, self.month, self.unsaved["api_calls"], self.unsaved["rows"])
-            self.unsaved = {"api_calls": 0, "rows": 0}
+            self.cloud.db.run("INSERT INTO usage(org_id, month, api_calls, rows, data) VALUES (?,?,?,?,?) ON CONFLICT(org_id, month) DO UPDATE SET "
+                              "api_calls=api_calls+excluded.api_calls, rows=rows+excluded.rows, data=data+excluded.data", self.id, self.month, *self.unsaved.values())
+            self.unsaved = dict(NOTHING)
 
     def flush(self) -> None:
         with self.lock:
-            self._write()
             self._month()
+            self._write()
+
+    def _add(self, what: str, n: int) -> None:
+        self.used[what] += n
+        self.unsaved[what] += n
+
+    def _full_of_data(self, more: int = 0) -> bool:
+        most = self.limits.get("data")
+        return most is not None and (self.used["data"] + more > most * GB or self.used["data"] >= most * GB)
 
     def _over(self, what: str) -> str:
         return f"Your plan includes {self.limits[what]:,} {LIMITS[what][0]}, and they are used up. They start again on {next_month()}, or choose a larger plan under Plan and usage."
@@ -165,8 +183,9 @@ class Org:
             most = self.limits.get("api_calls")
             if most is not None and self.used["api_calls"] >= most:
                 return self._over("api_calls"), 429
-            self.used["api_calls"] += 1
-            self.unsaved["api_calls"] += 1
+            if self._full_of_data():
+                return self._over("data"), 429
+            self._add("api_calls", 1)
         return None
 
     def may_copy(self) -> None:
@@ -177,18 +196,29 @@ class Org:
             most = self.limits.get("rows")
             if most is not None and self.used["rows"] >= most:
                 raise ConnectorError(self._over("rows"))
+            if self._full_of_data():
+                raise ConnectorError(self._over("data"))
 
-    def spend(self, rows: int) -> None:
-        """Count rows before they are written. Negative when they were undone."""
+    def may_look(self) -> None:
+        """For the pages that show rows of a customer's database."""
+        with self.lock:
+            self._month()
+            if self._full_of_data():
+                raise HTTPException(429, self._over("data"))
+
+    def spend(self, rows: int, size: int = 0) -> None:
+        """Count rows and their bytes before they are written. Rows are negative when they were undone. Their bytes
+        stay counted, because they were sent."""
         with self.lock:
             self._month()
             most = self.limits.get("rows")
             if rows > 0 and most is not None and self.used["rows"] + rows > most:
                 raise ConnectorError(f"This would copy more rows than your plan includes. {most - self.used['rows']:,} of {most:,} are left this month. They start again on {next_month()}, "
                                      "or choose a larger plan under Plan and usage.")
-            rows = max(rows, -self.used["rows"])
-            self.used["rows"] += rows
-            self.unsaved["rows"] += rows
+            if size and self._full_of_data(size):
+                raise ConnectorError(f"This would send more data than your plan includes, which is {self.limits['data']:,} GB a month. It starts again on {next_month()}, or choose a larger plan under Plan and usage.")
+            self._add("rows", max(rows, -self.used["rows"]))
+            self._add("data", size)
 
     def count(self, what: str) -> int:
         if what == "syncs":
@@ -282,7 +312,7 @@ class Org:
     def report(self) -> dict:
         with self.lock:
             self._month()
-            used = dict(self.used)
+            used = {**self.used, "data": in_gb(self.used["data"])}
         used |= {k: self.count(k) for k in (*TABLES, "syncs")} | {"jobs": self.turns}
         db, s = self.cloud.db, self.cloud.settings()
         return {"org": self.shown("admin"), "plan": self.row["plan"], "address": self.address, "resets": next_month(),
@@ -319,6 +349,8 @@ class Cloud:
         self.db = Store(folder / "platform")
         fresh = not self.db.one("SELECT 1 FROM sqlite_master WHERE name='plans'")
         self.db.db.executescript(SCHEMA)
+        if not fresh:
+            self._upgrade()
         if fresh:
             for n, p in enumerate(json.loads((Path(__file__).parent / "plans.json").read_text())):
                 self.save_plan({**p, "public": True}, n)
@@ -331,6 +363,16 @@ class Cloud:
         self.threads: list[threading.Thread] = []
         backup.MOST = 200_000_000
         self.front = create_front(self)
+
+    def _upgrade(self) -> None:
+        """Bring what an earlier version saved up to date. Limits an operator set stay as they are."""
+        if "data" not in {c["name"] for c in self.db.all("PRAGMA table_info(usage)")}:
+            self.db.run("ALTER TABLE usage ADD COLUMN data INTEGER NOT NULL DEFAULT 0")
+        ours = {p["id"]: p["limits"]["data"] for p in json.loads((Path(__file__).parent / "plans.json").read_text())}
+        for p in self.db.all("SELECT id, limits FROM plans"):
+            limits = json.loads(p["limits"])
+            if "data" not in limits:
+                self.db.run("UPDATE plans SET limits=? WHERE id=?", json.dumps({**limits, "data": ours.get(p["id"])}), p["id"])
 
     # ---- settings, plans -----------------------------------------------------
     def settings(self) -> dict:
@@ -463,7 +505,7 @@ class Cloud:
         for org in list(self.orgs.values()):
             if org.id == oid:
                 org.flush()
-        return self.db.all("SELECT month, api_calls, rows FROM usage WHERE org_id=? ORDER BY month DESC LIMIT ?", oid, months)
+        return [{**u, "data": in_gb(u["data"])} for u in self.db.all("SELECT month, api_calls, rows, data FROM usage WHERE org_id=? ORDER BY month DESC LIMIT ?", oid, months)]
 
     def of_person(self, email: str) -> list[dict]:
         """The organisations in which someone has an account."""
@@ -542,12 +584,14 @@ class Cloud:
         limits = {**json.loads(o["limits"]), **json.loads(o["extra"])}
         month = this_month(now)
         used = self.db.one("SELECT * FROM usage WHERE org_id=? AND month=?", o["id"], month) or {}
-        for k in ("api_calls", "rows"):
+        for k in NOTHING:
             most = limits.get(k)
+            if k == "data" and used:
+                used["data"] /= GB
             step = 0 if not most or not used else 100 if used[k] >= most else 80 if used[k] >= most * 0.8 else 0
             if step and told.get(k) not in (f"{month} 100", f"{month} {step}"):
                 if self.letter(o["email"], f"{o['name']} has used {'all' if step == 100 else '80%'} of its {LIMITS[k][0].removesuffix(' a month')} for this month",
-                               [f"The {o['plan_name']} plan includes {most:,}, and {used[k]:,} are used. " + ("More are refused until the start of next month." if step == 100 else "At the limit, more are refused until the start of next month.")], page, "See plan and usage"):
+                               [f"The {o['plan_name']} plan includes {most:,}, and {round(used[k], 2):,} are used. " + ("More are refused until the start of next month." if step == 100 else "At the limit, more are refused until the start of next month.")], page, "See plan and usage"):
                     told[k] = f"{month} {step}"
         if told != before:
             self.db.run("UPDATE orgs SET told=? WHERE id=?", json.dumps(told), o["id"])
@@ -582,9 +626,18 @@ class Cloud:
                 return
             await asyncio.sleep(0.05)
             waited += 0.05
+        async def heard():
+            message = await receive()
+            org.wire += len(message.get("body") or b"")  # an API that writes passes this on to the customer's database
+            return message
+
+        async def said(message):
+            org.wire += len(message.get("body") or b"")
+            await send(message)
+        counted = rest.startswith(("/api/", "/internal/"))  # not the pages themselves
         org.busy += 1  # only touched here, on the event loop
         try:
-            await org.app({**scope, "path": rest, "raw_path": rest.encode(), "root_path": ""}, receive, send)
+            await org.app({**scope, "path": rest, "raw_path": rest.encode(), "root_path": ""}, heard if counted else receive, said if counted else send)
         finally:
             org.busy -= 1
 

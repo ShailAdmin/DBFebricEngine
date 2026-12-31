@@ -50,7 +50,7 @@ export function Plan({ onChanged }: { onChanged: () => void }) {
           return <li key={l.id}><div><span>{l.label[0].toUpperCase() + l.label.slice(1).replace(" a month", " this month")}</span><b>{num(l.used)}{l.most === null ? "" : ` of ${num(l.most)}`}</b></div>
             {l.most === null ? <p className="small">No limit</p> : <div className="bar" role="meter" aria-label={l.label} aria-valuemin={0} aria-valuemax={l.most} aria-valuenow={Math.min(l.used, l.most)}><i className={part >= 100 ? "over" : part >= 80 ? "near" : ""} style={{ width: `${l.used ? Math.max(part, 2) : 0}%` }} /></div>}</li>;
         })}</ul>
-        <p className="help">API calls and copied rows start again from zero on {data.resets}. At a limit, more are refused with a message. You are never charged extra.</p>
+        <p className="help">API calls, copied rows and data sent out start again from zero on {data.resets}. Data sent out is what goes to your target databases and what your APIs answer. At a limit, more is refused with a message. You are never charged extra.</p>
       </section>
       <section>
         <h2>Plans</h2>
