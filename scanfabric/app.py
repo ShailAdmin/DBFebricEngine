@@ -20,7 +20,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from pydantic import BaseModel, Field
 
-from . import COMPANY, PRODUCT, __version__, aws, benchmark, mail, plans, providers, report, security, server, web
+from . import COMPANY, PRODUCT, __version__, aws, benchmark, fixes, mail, plans, providers, report, savings, security, server, web
 from .checks import ALL, SEVERITIES
 from .engine import OPEN, Engine, examine, narrowed, next_time, summary
 from .providers import KINDS, LABELS, LIMIT, Problem
@@ -78,6 +78,21 @@ class AcceptIn(BaseModel):
     ids: list[int] = Field(min_length=1, max_length=5000)
     why: str = Field(min_length=3, max_length=1000)
     days: int | None = Field(None, ge=1, le=3650)
+
+
+class DismissIn(BaseModel):
+    why: str = Field(min_length=3, max_length=1000)
+
+
+class FixIn(BaseModel):
+    kind: Literal["finding", "saving"]
+    id: int
+    seal: str = Field("", max_length=64)  # of the preview that was confirmed
+
+
+class FixingIn(BaseModel):
+    account: str = Field(pattern=r"^\d{12}$")
+    on: bool
 
 
 class IdsIn(BaseModel):
@@ -239,6 +254,10 @@ def create_app(store: Store | None = None, clock: bool = True) -> FastAPI:
             raise HTTPException(404, "This platform does not exist any more.")
         return row
 
+    def may_fix(org: dict) -> bool:
+        """The company that runs the service decides whether customers can run fixes at all."""
+        return org["plan"] == plans.OWN or bool(plans.settings(store)["fixes"])
+
     def chosen(target: int | None, me: dict) -> int | None:
         return platform(target, me)["id"] if target else None
 
@@ -259,7 +278,7 @@ def create_app(store: Store | None = None, clock: bool = True) -> FastAPI:
         org = me and store.one("SELECT * FROM orgs WHERE id=?", me["org_id"])
         return {"version": __version__, "product": PRODUCT, "company": COMPANY, "setup": not store.one("SELECT id FROM users LIMIT 1"), "signup": c["signup"], "terms": c["terms"], "privacy": c["privacy"],
                 "user": me and {"email": me["email"], "name": me["name"], "role": me["role"], "operator": bool(me["operator"]), "must_change": bool(me["must_change"])},
-                "org": org and {"name": org["name"], "own": org["plan"] == plans.OWN, "plan": plans.plan(store, org["plan"])["name"], "state": plans.state(org), "until": org["until"], "cis": shows_cis(org), "waiting": store.one("SELECT count(*) AS n FROM orgs WHERE state='waiting' OR wanted<>''")["n"] if me["operator"] else 0}, "preview": [k for k in KINDS if k in c["preview"]]}
+                "org": org and {"name": org["name"], "own": org["plan"] == plans.OWN, "plan": plans.plan(store, org["plan"])["name"], "state": plans.state(org), "until": org["until"], "cis": shows_cis(org), "fixes": may_fix(org), "waiting": store.one("SELECT count(*) AS n FROM orgs WHERE state='waiting' OR wanted<>''")["n"] if me["operator"] else 0}, "preview": [k for k in KINDS if k in c["preview"]]}
 
     @app.post("/internal/setup")
     def setup(body: SetupIn, request: Request):
@@ -433,7 +452,7 @@ def create_app(store: Store | None = None, clock: bool = True) -> FastAPI:
         cis = shows_cis(me["org"])
         return {"id": cid, "title": c.title, "severity": c.severity, "area": c.area, "provider": c.provider, "why": c.why, "fix": c.fix, "link": c.link, "aws": c.aws, "cis": [n.rstrip("~") for n in c.cis] if cis else [], "passed": passed or 0,
                 "counts": counts, "errors": errors, "findings": [{**{k: r[k] for k in ("id", "account", "account_name", "region", "resource", "name", "detail", "title", "first_seen", "last_seen", "fixed", "accepted", "accepted_by", "accepted_why", "accepted_until")},
-                                                                 "severity": SEVERITIES[r["severity"]], "command": report.command(r)} for r in rows]}
+                                                                 "severity": SEVERITIES[r["severity"]], "command": report.command(r)} for r in rows], "fixable": cid in fixes.ALL and may_fix(me["org"])}
 
     def mine(ids: list[int], me: dict) -> list[dict]:
         out = []
@@ -461,6 +480,163 @@ def create_app(store: Store | None = None, clock: bool = True) -> FastAPI:
                 store.run("UPDATE findings SET accepted=NULL, accepted_until=NULL, accepted_by=NULL, accepted_why=NULL WHERE id=?", f["id"])
         note(me, f"{len(found)} finding{'s' if len(found) != 1 else ''} opened again", ALL[found[0]["check_id"]].title)
         return {"done": len(found)}
+
+    # ---- saving money -------------------------------------------------------------------------
+    @app.get("/internal/savings")
+    def all_savings(target: int | None = None, account: str = "", me: dict = Depends(reader)):
+        tid = chosen(target, me)
+        found, gone = savings.rows(store, me["org_id"], tid, account), savings.rows(store, me["org_id"], tid, account, True)
+        by: dict[tuple, list[dict]] = {}
+        groups: dict[str, list[dict]] = {}
+        for r in found:
+            by.setdefault((r["target_id"], r["account"]), []).append(r)
+            groups.setdefault(r["saver"], []).append(r)
+        keep = ("id", "target_id", "account", "account_name", "region", "name", "detail", "monthly", "currency", "dismissed_by", "dismissed_why")
+        out = []
+        for k, rs in groups.items():
+            s = savings.ALL[k]
+            out.append({"id": k, "title": s.title, "why": s.why, "fix": s.fix, "link": s.link, "provider": s.provider, "n": len(rs), "saving": savings.total(rs), "fixable": k in fixes.ALL and may_fix(me["org"]), "found": [{**{c: r[c] for c in keep}, "options": json.loads(r["options"])} for r in rs[:200]]})
+        where, args = narrowed(me["org_id"], tid, account)
+        with store.lock:
+            errors = [dict(r) for r in store.db.execute(f"SELECT error, count(DISTINCT account) AS accounts, count(*) AS n FROM saving_errors WHERE {where} GROUP BY error ORDER BY n DESC LIMIT 6", args)]
+            looked = store.db.execute(f"SELECT count(*) FROM results WHERE {where} AND check_id NOT LIKE 'srv-%' AND check_id NOT LIKE 'web-%'", args).fetchone()[0]
+        return {"saving": savings.total(found), "n": len(found), "scanned": bool(looked), "errors": errors, "groups": sorted(out, key=lambda g: (-max(g["saving"].values(), default=0), g["title"])),
+                "accounts": sorted(({"target_id": t, "account": a, "name": rs[0]["account_name"], "n": len(rs), "saving": savings.total(rs)} for (t, a), rs in by.items()), key=lambda x: -max(x["saving"].values(), default=0)),
+                "dismissed": [{**{c: r[c] for c in keep}, "title": savings.ALL[r["saver"]].title} for r in gone[:200]]}
+
+    @app.get("/internal/savings.csv")
+    def savings_csv(target: int | None = None, account: str = "", me: dict = Depends(reader)):
+        return Response(savings.as_csv(savings.rows(store, me["org_id"], chosen(target, me), account), report.cell), media_type="text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="savings-{time.strftime("%Y-%m-%d")}.csv"'})
+
+    def one_saving(sid: int, me: dict) -> dict:
+        r = store.one("SELECT * FROM savings WHERE id=? AND org_id=?", sid, me["org_id"])
+        if not r:
+            raise HTTPException(404, "This recommendation does not exist any more.")
+        return r
+
+    @app.post("/internal/savings/{sid}/dismiss")
+    def dismiss(sid: int, body: DismissIn, me: dict = Depends(maintainer)):
+        r = one_saving(sid, me)
+        store.run("UPDATE savings SET dismissed=?, dismissed_by=?, dismissed_why=? WHERE id=?", time.time(), me["email"], body.why.strip(), sid)
+        note(me, "Cost recommendation dismissed", f"{r['name']}: {body.why}")
+        return {"ok": True}
+
+    @app.post("/internal/savings/{sid}/restore")
+    def restore(sid: int, me: dict = Depends(maintainer)):
+        note(me, "Cost recommendation brought back", one_saving(sid, me)["name"])
+        store.run("UPDATE savings SET dismissed=NULL, dismissed_by=NULL, dismissed_why=NULL WHERE id=?", sid)
+        return {"ok": True}
+
+    # ---- fixes: the only calls here that change something in a customer's account ----------------------
+    busy: set[tuple[str, int]] = set()
+
+    def fixer(me: dict = Depends(admin)) -> dict:
+        if not may_fix(me["org"]):
+            raise HTTPException(403, "Fixes from here are not available. Follow the steps by hand.")
+        plans.need_active(me["org"])
+        return me
+
+    def aws_platform(tid: int, me: dict) -> tuple[dict, dict, dict]:
+        t = platform(tid, me)
+        if t["kind"] != "aws":
+            raise HTTPException(400, "Fixes from here work in AWS accounts only.")
+        return t, json.loads(t["config"]), store.unseal(t["secrets"])
+
+    @app.put("/internal/platforms/{tid}/fixing")
+    def set_fixing(tid: int, body: FixingIn, me: dict = Depends(admin)):
+        t, config, hidden = aws_platform(tid, me)
+        if not store.one("SELECT 1 FROM results WHERE target_id=? AND account=? LIMIT 1", tid, body.account):
+            raise HTTPException(404, "This account has not been scanned.")
+        if body.on:
+            fixer(me)
+            here = works_as()
+            if me["org"]["plan"] != plans.OWN and here and here["account"] == body.account:
+                raise HTTPException(400, "This account belongs to the service itself.")
+            if throttle.blocked(f"connect {me['org_id']}"):
+                raise HTTPException(429, "Too many attempts. Wait 15 minutes and try again.")
+            try:
+                fixes.ready(config, hidden, me["org"]["external_id"], body.account)
+            except Problem:
+                throttle.count(f"connect {me['org_id']}")
+                raise
+            store.run("INSERT OR REPLACE INTO fixing(target_id, account, org_id, actor, at) VALUES (?,?,?,?,?)", tid, body.account, me["org_id"], me["email"], time.time())
+        else:
+            store.run("DELETE FROM fixing WHERE target_id=? AND account=?", tid, body.account)
+        note(me, f"Fixes turned {'on' if body.on else 'off'}", f"{t['name']}, account {body.account}")
+        return {"ok": True}
+
+    def the_job(body: FixIn, me: dict) -> tuple[dict, fixes.Job]:
+        if body.kind == "finding":
+            row = store.one("SELECT * FROM findings WHERE id=? AND org_id=? AND state='open'", body.id, me["org_id"])
+            which = row and row["check_id"]
+        else:
+            row = store.one("SELECT * FROM savings WHERE id=? AND org_id=?", body.id, me["org_id"])
+            which = row and row["saver"]
+        if not row:
+            raise HTTPException(404, "This is not open any more.")
+        if which not in fixes.ALL:
+            raise HTTPException(400, "There is no automatic fix for this, because it could interrupt or delete something. Follow the steps by hand.")
+        if not store.one("SELECT 1 FROM fixing WHERE target_id=? AND account=? AND org_id=?", row["target_id"], row["account"], me["org_id"]):
+            raise HTTPException(409, "Fixes are off for this account.")
+        _, config, hidden = aws_platform(row["target_id"], me)
+        return row, fixes.Job(config, hidden, me["org"]["external_id"], which, row)
+
+    @app.get("/internal/fixes/where")
+    def fix_where(kind: Literal["finding", "saving"], id: int, me: dict = Depends(fixer)):
+        """Whether fixes are on for the account of a finding, and how to turn them on."""
+        row = store.one(f"SELECT target_id, account, account_name FROM {'findings' if kind == 'finding' else 'savings'} WHERE id=? AND org_id=?", id, me["org_id"])
+        if not row:
+            raise HTTPException(404, "This is not open any more.")
+        _, config, _ = aws_platform(row["target_id"], me)
+        return {**row, "on": bool(store.one("SELECT 1 FROM fixing WHERE target_id=? AND account=?", row["target_id"], row["account"])), "role": fixes.ROLE, **{k: config.get(k) for k in ("whole", "auth")}}
+
+    @app.post("/internal/fixes/preview")
+    def preview_fix(body: FixIn, me: dict = Depends(fixer)):
+        row, job = the_job(body, me)
+        plan = job.look()
+        return {"done": plan is None, "account": row["account"], "account_name": row["account_name"], "name": row["name"], **(job.shown(plan) if plan else {})}
+
+    @app.post("/internal/fixes/run")
+    def run_fix(body: FixIn, me: dict = Depends(fixer)):
+        with store.lock:
+            if (body.kind, body.id) in busy:
+                raise HTTPException(409, "This fix is running already.")
+            busy.add((body.kind, body.id))
+        try:
+            row, job = the_job(body, me)
+            plan = job.look()
+            if plan is None:
+                raise HTTPException(409, "This was fixed already. Scan again to update the list.")
+            shown = job.shown(plan)
+            if not secrets.compare_digest(shown["seal"].encode(), body.seal.encode()):
+                raise HTTPException(409, "Something changed in the account since you looked. Look at the fix again before you run it.")
+            run = store.run("INSERT INTO fix_runs(org_id, at, actor, client, account, account_name, region, name, title, call, was, becomes, undo, status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'running')", me["org_id"], time.time(), me["email"], me["client"],
+                            row["account"], row["account_name"], job.region, row["name"], shown["title"], json.dumps(shown["call"]), plan.before, plan.after, shown["undo"])
+            where = f"{shown['title']}: {row['name']} in {row['account_name']} ({row['account']})"
+            note(me, "Fix started", where)
+            try:
+                seen = job.run(plan)
+            except Problem as exc:
+                store.run("UPDATE fix_runs SET status='failed', error=? WHERE id=?", str(exc), run)
+                note(me, "Fix failed", f"{where}. {exc}")
+                raise
+            except Exception:
+                log.exception("fix %s broke", run)
+                store.run("UPDATE fix_runs SET status='unknown', error='It stopped with an error. Look in AWS whether the change was made.' WHERE id=?", run)
+                raise
+            store.run("UPDATE fix_runs SET status=? WHERE id=?", "done" if seen else "started", run)
+            if seen and body.kind == "finding":
+                store.run("UPDATE findings SET state='fixed', fixed=? WHERE id=?", time.time(), row["id"])
+            elif seen:
+                store.run("DELETE FROM savings WHERE id=?", row["id"])
+            note(me, "Fix done" if seen else "Fix accepted by AWS", where)
+            return {"seen": seen, "undo": shown["undo"]}
+        finally:
+            busy.discard((body.kind, body.id))
+
+    @app.get("/internal/fixes")
+    def fix_history(me: dict = Depends(reader)):
+        return [{**r, "call": json.loads(r["call"])} for r in store.all("SELECT id, at, actor, account, account_name, region, name, title, call, was, becomes, undo, status, error FROM fix_runs WHERE org_id=? ORDER BY id DESC LIMIT 200", me["org_id"])]
 
     # ---- the benchmark -----------------------------------------------------------------------
     def with_cis(me: dict = Depends(reader)) -> dict:
@@ -523,8 +699,9 @@ def create_app(store: Store | None = None, clock: bool = True) -> FastAPI:
         if not known["name"]:
             raise HTTPException(404, "This account has not been scanned.")
         controls = report.controls(store, me["org_id"], tid, id) if kind == "aws" and shows_cis(me["org"]) else []
-        return {"id": id, "name": known["name"], "kind": kind, **summary(store, me["org_id"], tid, id), "cis": benchmark.score(controls), "benchmark": f"{benchmark.NAME} {benchmark.VERSION}" if controls else "",
-                "controls": [c for c in controls if c["state"] in ("failed", "met")], "open": report.to_fix(store, me["org_id"], tid, id, shows_cis(me["org"]))}
+        on = store.one("SELECT actor, at FROM fixing WHERE target_id=? AND account=?", tid, id)
+        return {"id": id, "name": known["name"], "kind": kind, "saving": savings.total(savings.rows(store, me["org_id"], tid, id)), "fixing": on, **summary(store, me["org_id"], tid, id), "cis": benchmark.score(controls), "benchmark": f"{benchmark.NAME} {benchmark.VERSION}" if controls else "",
+                "controls": [c for c in controls if c["state"] in ("failed", "met")], "open": [{**c, "fixable": c["id"] in fixes.ALL and may_fix(me["org"])} for c in report.to_fix(store, me["org_id"], tid, id, shows_cis(me["org"]))]}
 
     @app.get("/internal/platforms/{tid}/accounts")
     def accounts(tid: int, me: dict = Depends(reader)):
@@ -533,8 +710,8 @@ def create_app(store: Store | None = None, clock: bool = True) -> FastAPI:
         last = store.one("SELECT notes FROM scans WHERE target_id=? AND status IN ('done','failed') ORDER BY id DESC LIMIT 1", tid)
         why = {n["account"]: n for n in json.loads(last["notes"])} if last else {}
         rows = store.all("SELECT account, max(account_name) AS name FROM results WHERE target_id=? GROUP BY account", tid)
-        out = [{"id": r["account"], "name": r["name"], "why": why.pop(r["account"], {}).get("text", ""), **summary(store, me["org_id"], tid, r["account"]), "cis": cis_of(me, tid, r["account"])} for r in rows]
-        out += [{"id": n["account"], "name": n["name"], "why": n["text"], "score": None, "cis": None, "levels": dict.fromkeys(SEVERITIES, 0)} for n in why.values()]
+        out = [{"id": r["account"], "name": r["name"], "why": why.pop(r["account"], {}).get("text", ""), **summary(store, me["org_id"], tid, r["account"]), "cis": cis_of(me, tid, r["account"]), "saving": savings.total(savings.rows(store, me["org_id"], tid, r["account"]))} for r in rows]
+        out += [{"id": n["account"], "name": n["name"], "why": n["text"], "score": None, "cis": None, "saving": {}, "levels": dict.fromkeys(SEVERITIES, 0)} for n in why.values()]
         return sorted(out, key=lambda a: (not a["why"], -a["levels"]["critical"], -a["levels"]["high"], a["name"].lower()))
 
     @app.get("/internal/connect")
@@ -559,9 +736,9 @@ def create_app(store: Store | None = None, clock: bool = True) -> FastAPI:
         if whole:  # when the management account is connected already, the root can be filled in
             for t in store.all("SELECT * FROM targets WHERE org_id=? AND kind='aws' ORDER BY id DESC LIMIT 3", me["org_id"]):
                 at = at or aws.root(json.loads(t["config"]), store.unseal(t["secrets"]), me["org"]["external_id"])
-            if not at and re.fullmatch(r"\d{12}", account):  # the first stack is there, but the platform is not connected yet
+            if not at and re.fullmatch(r"\d{12}", account):  # the role is there, but the platform is not connected yet
                 at = aws.root({"auth": "role", "account_id": account, "role": aws.ROLE}, {}, me["org"]["external_id"])
-        return Response(aws.template(principal, me["org"]["external_id"], whole, at), media_type="application/yaml", headers={"Content-Disposition": f'attachment; filename="scan-{"members" if whole else "role"}.yaml"'})
+        return Response(aws.template(principal, me["org"]["external_id"], fixes.ACTIONS, whole, at), media_type="application/yaml", headers={"Content-Disposition": f'attachment; filename="scan-{"organisation" if whole else "role"}.yaml"'})
 
     def looked_at(body: PlatformIn, me: dict, old: dict | None = None) -> tuple[dict, dict, dict]:
         m, own = providers.module(body.kind), me["org"]["plan"] == plans.OWN

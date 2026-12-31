@@ -237,3 +237,12 @@ dialog .panel.narrow { border: 0; padding: 0; max-width: none; }
 .remedies details > div { padding: 0 0 20px 106px; display: grid; gap: 10px; max-width: 860px; } .remedies h3 { margin: 6px 0 0; } .remedies ol, .remedies ul { margin: 0; padding-left: 20px; display: grid; gap: 8px; } .remedies .tag:first-child { margin-left: 0; }
 .errors { display: grid; gap: 12px; } .errors dt { font-weight: 600; color: var(--ink); }
 @media (max-width: 800px) { .head.three { grid-template-columns: minmax(0, 1fr); } .remedies details > div { padding-left: 0; } .remedies summary { grid-template-columns: 84px minmax(0, 1fr); } .remedies summary span:last-child { grid-column: 2; } }
+
+/* savings and fixes */
+.remedies.money summary { grid-template-columns: 110px minmax(0, 1fr) auto; } .remedies.money details > div { padding-left: 124px; } .remedies summary strong { color: var(--ink); font-variant-numeric: tabular-nums; }
+.remedies.wide summary { grid-template-columns: 130px minmax(0, 1fr) auto; } .remedies.wide details > div { padding-left: 144px; }
+.spots, .remedies .spots { list-style: none; padding: 0; margin: 0; display: grid; gap: 0; } .spots > li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 16px; padding: 10px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; } .spots > li:first-child { border: 0; } .spots > li > div:first-child { flex: 1 1 260px; min-width: 0; } .spots .actions { align-items: flex-start; }
+.call { background: var(--ink); color: #e6e9fb; border-radius: 6px; padding: 10px 12px; margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .87rem; } .steps { margin: 0; padding-left: 20px; display: grid; gap: 12px; } .steps .input { margin-top: 8px; } dialog details summary { display: list-item; width: auto; cursor: pointer; color: var(--target-ink); }
+@media (max-width: 800px) { .remedies.money details > div, .remedies.wide details > div { padding-left: 0; } .remedies.money summary, .remedies.wide summary { grid-template-columns: minmax(0, 1fr) auto; } .remedies.money summary > :first-child, .remedies.wide summary > :first-child { grid-column: 1 / -1; } .remedies.money summary span:last-child, .remedies.wide summary span:last-child { grid-column: auto; } }
+.found .fixit { grid-column: 2 / -1; } .fixit { margin-top: 8px; }
+.remedies .spots h3 { margin: 8px 0 4px; } .remedies .spots .options { list-style: disc; padding-left: 20px; gap: 4px; margin-bottom: 6px; } .fix ol ul { margin: 8px 0; padding-left: 20px; display: grid; gap: 8px; list-style: disc; }

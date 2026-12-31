@@ -2,6 +2,7 @@ import { type FormEvent, type ReactNode, useContext, useEffect, useState } from 
 import { ago, count, day, del, get, type Kind, KINDS, type Level, LEVELS, num, type Platform, type Platforms as Data, post, put, type Scan, type Schedule, type Summary, when } from "./api";
 import { Sev } from "./Findings";
 import { SessionCtx } from "./main";
+import { type Amounts, FixButton, sums, Switch } from "./Savings";
 import { Button, Confirm, Copy, Dialog, Empty, Field, go, Input, Link, Loading, Notice, Page, Segmented, Select, Status, useCan, useData, useParam, useToast } from "./ui";
 
 type Help = { external_id: string; aws: { account: string; arn: string; on_aws: boolean } | null; role: string; own: boolean; agent: string; secure: boolean; checks: Record<Kind, number> };
@@ -182,23 +183,25 @@ function AwsSteps({ c, help, again }: { c: Record<string, any>; help: Help; agai
       {c.auth === "keys" && <><li>Create a user in IAM without console access{c.whole && ", in the management account"}, and attach the AWS policy <code>SecurityAudit</code>.</li><li>Create an access key for it.</li></>}
       {c.whole ? <>
         {c.auth === "keys" && <li>Enter the ARN of the user, which is on its page in IAM.<Input aria-label="ARN of the user" placeholder="arn:aws:iam::123456789012:user/security-scan" value={user} onChange={(e) => setUser(e.target.value)} /></li>}
-        {c.auth === "role" && <><li>Enter the ID of the management account and press Test. If it lists your accounts, the management account has the role already, so skip the next step.</li>
-          <li><b>The management account.</b> Download <a href="/internal/aws-role.yaml">scan-role.yaml</a>. Sign in to the management account as an administrator and open <a href={`${AWS}/cloudformation/home#/stacks/create`} target="_blank" rel="noreferrer">Create stack</a>. Upload the file, name the stack <code>compliance-and-security</code>, tick the box about IAM resources and submit. Wait for CREATE_COMPLETE.</li></>}
-        <li>In the management account, open <a href={`${AWS}/cloudformation/home#/stacksets`} target="_blank" rel="noreferrer">StackSets</a>. If it shows a button Activate trusted access, press it. Without it, AWS refuses the next step.</li>
-        <li><b>All other accounts.</b> Download {c.auth !== "keys" || known ? <a href={file}>scan-members.yaml</a> : <>scan-members.yaml. The link appears when the ARN is filled in</>}. Open <a href={`${AWS}/cloudformation/home#/stacks/create`} target="_blank" rel="noreferrer">Create stack</a> again and make a new stack, <code>compliance-and-security-members</code>. Do not upload this file to the first stack, because that would remove its role. If <code>OrganizationRoot</code> is empty, copy the ID that starts with <code>r-</code> from <a href={`${AWS}/organizations/v2/home/accounts`} target="_blank" rel="noreferrer">AWS Organizations</a>.</li>
-        <li>When it says CREATE_COMPLETE, open <a href={`${AWS}/cloudformation/home#/stacksets`} target="_blank" rel="noreferrer">StackSets</a>, <code>{help.role}</code>, Stack instances. Every account should say CURRENT. The stack can say CREATE_COMPLETE even when an account failed.</li>
+        {c.auth === "role" && <li>Enter the ID of the management account.</li>}
+        <li>Sign in to the management account as an administrator and open <a href={`${AWS}/cloudformation/home#/stacksets`} target="_blank" rel="noreferrer">StackSets</a>. If it shows a button Activate trusted access, press it. Without it, AWS refuses the next step.</li>
+        <li>Download {c.auth !== "keys" || known ? <a href={file}>scan-organisation.yaml</a> : <>scan-organisation.yaml. The link appears when the ARN is filled in</>}. This one file covers the management account and all member accounts.
+          <ul><li><b>No stack from here yet:</b> open <a href={`${AWS}/cloudformation/home#/stacks/create`} target="_blank" rel="noreferrer">Create stack</a>, upload the file, and name the stack <code>compliance-and-security</code>.</li>
+            <li><b>The management account has a stack that made <code>{help.role}</code>:</b> open that stack, choose Update, Replace existing template, and upload the file. The role stays, and the other accounts get theirs. If there is also a stack <code>compliance-and-security-members</code>, delete that one first and wait until it is gone.</li></ul>
+          Tick the box about IAM resources and submit. If <code>OrganizationRoot</code> is empty, copy the ID that starts with <code>r-</code> from <a href={`${AWS}/organizations/v2/home/accounts`} target="_blank" rel="noreferrer">AWS Organizations</a>.</li>
+        <li>When the stack is complete, open <a href={`${AWS}/cloudformation/home#/stacksets`} target="_blank" rel="noreferrer">StackSets</a>, <code>{help.role}</code>, Stack instances. Every member account should say CURRENT. The stack can say it is complete even when an account failed.</li>
         {c.auth !== "role" && <li>Allow {c.auth === "keys" ? "the user" : "this server's role"} the action <code>sts:AssumeRole</code> on <code>arn:aws:iam::*:role/{help.role}</code>.</li>}
-        <li>Press Test{c.auth === "role" && " again"}. You see every account and choose which ones to scan.</li></>
+        <li>Press Test. You see every account and choose which ones to scan.</li></>
         : c.auth === "role" && <><li>Download the <a href={file}>CloudFormation template</a>. It creates a role that can only read settings.</li>
           <li>In the account, open CloudFormation, choose Create stack, upload the template, and create it.</li><li>Come back and enter the account ID.</li></>}</ol>
     {c.whole && <><h3>If AWS shows an error</h3>
       <dl className="facts errors">
-        <div><dt>{help.role} already exists</dt><dd>The account has the role from an earlier try. Press Test here. If the account is not listed as a problem, there is nothing to do. Otherwise delete the old stack, or the role in IAM, and try again.</dd></div>
+        <div><dt>{help.role} already exists</dt><dd>The account has the role from an earlier try. In the management account, update the stack that made it, as described above, instead of creating a new one. If no stack made it, delete the role in IAM and try again.</dd></div>
         <div><dt>You must enable organizations access</dt><dd>Activate trusted access as in the step above.</dd></div>
-        <div><dt>ROLLBACK_COMPLETE</dt><dd>AWS took everything back. The first line with CREATE_FAILED under Events says why. Delete this stack before you create it again.</dd></div>
+        <div><dt>ROLLBACK_COMPLETE or UPDATE_ROLLBACK_COMPLETE</dt><dd>AWS took this step back. What was there before is still there. The first line with FAILED under Events says why. After ROLLBACK_COMPLETE, delete the stack before you create it again.</dd></div>
         <div><dt>An account says OUTDATED</dt><dd>Its status reason says why. Often the role exists there already, or a policy of the organisation does not allow new roles.</dd></div></dl>
       <details><summary>Without StackSets, for a few accounts</summary><p>Sign in to each account and create a stack there from {c.auth !== "keys" || known ? <a href={"/internal/aws-role.yaml" + (c.auth === "keys" ? "?" + new URLSearchParams({ principal: user.trim() }) : "")}>scan-role.yaml</a> : "scan-role.yaml"}. The result is the same, but accounts that join later need it too.</p></details>
-      <details><summary>Use CloudShell instead</summary><p>Upload both files in CloudShell with Actions, Upload file, and run this. Leave out the second line if the management account has the role already.</p><Command text={`aws cloudformation activate-organizations-access\naws cloudformation deploy --stack-name compliance-and-security --template-file scan-role.yaml --capabilities CAPABILITY_NAMED_IAM\naws cloudformation deploy --stack-name compliance-and-security-members --template-file scan-members.yaml --capabilities CAPABILITY_NAMED_IAM --parameter-overrides OrganizationRoot=$(aws organizations list-roots --query 'Roots[0].Id' --output text)`} /></details>
+      <details><summary>Use CloudShell instead</summary><p>Upload the file in CloudShell with Actions, Upload file, and run this. If a stack made the role in the management account already, put the name of that stack into the second line.</p><Command text={`aws cloudformation activate-organizations-access\naws cloudformation deploy --stack-name compliance-and-security --template-file scan-organisation.yaml --capabilities CAPABILITY_NAMED_IAM --parameter-overrides OrganizationRoot=$(aws organizations list-roots --query 'Roots[0].Id' --output text)`} /></details>
       <h3>Good to know</h3><p>Accounts that join the organisation later get the role by themselves, and the next scan includes them. To cover only a part, use the ID of an organisational unit instead of the root, and untick the other accounts here. Your organisation needs all features of AWS Organizations turned on.</p></>}
     {help.aws?.on_aws && <><h3>Which way the traffic goes</h3><p>This service runs on AWS. Its calls to your accounts stay on <a href="https://aws.amazon.com/vpc/faqs/" target="_blank" rel="noreferrer">AWS's own network</a> and are encrypted. They do not cross the public internet.</p></>}
     {c.auth !== "server" && <><h3>For your records</h3><dl className="facts"><div><dt>External ID of your organisation</dt><dd><Secret text={help.external_id} /></dd></div>{c.auth === "role" && help.aws && <div><dt>The role may be used by</dt><dd><Secret text={help.aws.arn} /></dd></div>}</dl></>}</section>;
@@ -280,27 +283,27 @@ export function PlatformPage({ id }: { id: number }) {
 }
 
 function Accounts({ p }: { p: Platform }) {
-  const { data } = useData(() => get<(Summary & Account & { why: string; cis: Cis | null })[]>(`/platforms/${p.id}/accounts`), [p.id, p.last?.done, p.last?.status]);
+  const { data } = useData(() => get<(Summary & Account & { why: string; cis: Cis | null; saving: Amounts })[]>(`/platforms/${p.id}/accounts`), [p.id, p.last?.done, p.last?.status]);
   const [all, setAll] = useState(false);
   if (!data?.length) return null;
   const closed = data.filter((a) => a.why).length;
-  const cis = data.some((a) => a.cis);
+  const cis = data.some((a) => a.cis), saves = data.some((a) => sums(a.saving));
   const unit = p.kind === "azure" ? "Subscriptions" : p.kind === "gcp" ? "Projects" : "Accounts";
   return (
     <section className="panel"><h2>{unit}</h2><p className="small">{data.length - closed} scanned{closed > 0 && `, ${closed} not or only partly`}</p>
-      <div className="scroll"><table className="list tight"><thead><tr><th>Name</th><th className="num">Best practice</th>{cis && <th className="num">CIS</th>}<th className="num">Critical</th><th className="num">High</th><th className="num">Medium</th><th className="num">Low</th></tr></thead>
-        <tbody>{(all ? data : data.slice(0, 15)).map((a) => <tr key={a.id}><td className="wrap">{a.score === null ? <b>{a.name}</b> : <Link to={`/platforms/${p.id}?account=${encodeURIComponent(a.id)}`} className="strong">{a.name}</Link>}{a.id.startsWith("organizations/") ? <div className="small">Settings of the organisation itself</div> : a.id !== a.name && <div className="small">{a.id}</div>}{a.why && <div className="err">{a.why}</div>}</td><td className="num">{a.score ?? "–"}</td>{cis && <td className="num">{a.cis?.score ?? "–"}</td>}{LEVELS.map((l) => <td key={l} className="num">{num(a.levels[l])}</td>)}</tr>)}</tbody></table></div>
+      <div className="scroll"><table className="list tight"><thead><tr><th>Name</th><th className="num">Best practice</th>{cis && <th className="num">CIS</th>}<th className="num">Critical</th><th className="num">High</th><th className="num">Medium</th><th className="num">Low</th>{saves && <th className="num">Can save a month</th>}</tr></thead>
+        <tbody>{(all ? data : data.slice(0, 15)).map((a) => <tr key={a.id}><td className="wrap">{a.score === null ? <b>{a.name}</b> : <Link to={`/platforms/${p.id}?account=${encodeURIComponent(a.id)}`} className="strong">{a.name}</Link>}{a.id.startsWith("organizations/") ? <div className="small">Settings of the organisation itself</div> : a.id !== a.name && <div className="small">{a.id}</div>}{a.why && <div className="err">{a.why}</div>}</td><td className="num">{a.score ?? "–"}</td>{cis && <td className="num">{a.cis?.score ?? "–"}</td>}{LEVELS.map((l) => <td key={l} className="num">{num(a.levels[l])}</td>)}{saves && <td className="num">{sums(a.saving) ? <Link to={`/savings?target=${p.id}&account=${encodeURIComponent(a.id)}`}>{sums(a.saving)}</Link> : "–"}</td>}</tr>)}</tbody></table></div>
       {data.length > 15 && !all && <Button onClick={() => setAll(true)}>Show all {data.length}</Button>}</section>
   );
 }
 
 type Cis = { score: number; met: number; failed: number; undecided: number };
-type Full = Summary & Account & { cis: Cis | null; benchmark: string; controls: { number: string; name: string; state: string; checks: { id: string; open: number }[] }[];
-  open: { id: string; title: string; severity: Level; area: string; why: string; fix: string[]; link: string; aws: string[]; cis: string[]; n: number; found: { name: string; region: string; detail: string; command: string }[] }[] };
+type Full = Summary & Account & { saving: Amounts; fixing: { actor: string; at: number } | null; cis: Cis | null; benchmark: string; controls: { number: string; name: string; state: string; checks: { id: string; open: number }[] }[];
+  open: { id: string; title: string; severity: Level; area: string; why: string; fix: string[]; link: string; aws: string[]; cis: string[]; n: number; fixable: boolean; found: { id: number; name: string; region: string; detail: string; command: string }[] }[] };
 
 function AccountPage({ p, id }: { p: Platform; id: string }) {
   const of = `target=${p.id}&account=${encodeURIComponent(id)}`;
-  const { data: a, error } = useData(() => get<Full>(`/platforms/${p.id}/account?id=${encodeURIComponent(id)}`), [p.id, id, p.last?.done]);
+  const { data: a, error, reload } = useData(() => get<Full>(`/platforms/${p.id}/account?id=${encodeURIComponent(id)}`), [p.id, id, p.last?.done]);
   if (!a) return <Page title="Account">{error ? <Notice>{error}</Notice> : <Loading />}</Page>;
   const failed = a.controls.filter((c) => c.state === "failed");
   return (
@@ -309,11 +312,13 @@ function AccountPage({ p, id }: { p: Platform; id: string }) {
         {a.cis && <div className="score"><span>CIS score</span><b>{a.cis.score}<small> of 100</small></b><span>{a.cis.met} of {a.cis.met + a.cis.failed} controls are met</span></div>}
         <div className="levels">{LEVELS.map((l) => <Link key={l} to={`/findings?${of}&level=${l}`}><Sev level={l} /><b>{num(a.levels[l])}</b></Link>)}</div></section>
       <p className="small">The best practice score covers all checks, and serious ones weigh more.{a.cis && ` The CIS score is the share of controls of the ${a.benchmark} that are met. ${a.cis.undecided} more are not counted, because a person has to check them or there was nothing to look at. It is not a certification.`}</p>
+      <Switch tid={p.id} account={id} on={a.fixing} onDone={reload} />
+      {sums(a.saving) && <section className="panel"><h2>Cost optimisation</h2><p>This account could cost about {sums(a.saving)} a month less. <Link to={`/savings?${of}`}>See the recommendations</Link></p></section>}
       <section className="panel"><h2>What to fix</h2>{a.open.length === 0 ? <p className="none">Nothing is open.</p> : <><p className="small">The most serious first. Open one to see the steps.</p>
         <div className="remedies">{a.open.map((c) => <details key={c.id}><summary><Sev level={c.severity} /><b>{c.title}</b><span>{num(c.n)} open</span></summary>
           <div><p>{c.why}</p><h3>How to fix it</h3><ol>{c.fix.map((x) => <li key={x}>{x}</li>)}</ol>
             {c.link && <p><a href={c.link} target="_blank" rel="noreferrer">{p.kind === "aws" ? "AWS" : KINDS[p.kind]} documentation for this</a></p>}
-            <h3>Where</h3><ul>{c.found.map((f, i) => <li key={i}><b>{f.name}</b>{f.region !== "global" && `, ${f.region}`}. {f.detail}{f.command && <Command text={f.command} />}</li>)}</ul>
+            <h3>Where</h3><ul>{c.found.map((f, i) => <li key={i}><b>{f.name}</b>{f.region !== "global" && `, ${f.region}`}. {f.detail}{f.command && <Command text={f.command} />}{c.fixable && <div className="fixit"><FixButton what={{ kind: "finding", id: f.id }} onDone={reload} /></div>}</li>)}</ul>
             {c.found.some((f) => f.command) && <p className="small">Look at each command before you run it. Words in capitals are for you to fill in.</p>}
             <p><Link to={`/findings/${c.id}?${of}`}>{c.n > c.found.length ? `All ${num(c.n)}, and accepting a risk` : "Accept a risk, or see what was fixed"}</Link></p>
             {c.aws.length + c.cis.length > 0 && <div className="refs">{c.aws.map((n) => <span key={n} className="tag">AWS {n}</span>)}{c.cis.map((n) => <span key={n} className="tag">CIS {n}</span>)}</div>}</div></details>)}</div></>}</section>

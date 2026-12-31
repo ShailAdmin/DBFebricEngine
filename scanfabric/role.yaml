@@ -1,5 +1,5 @@
 AWSTemplateFormatVersion: "2010-09-09"
-Description: Read-only access for security scans by Compliance and Security. It cannot change anything and cannot read the content of files or databases.
+Description: Read-only access for security scans by Compliance and Security. It cannot read the content of files or databases, and cannot change anything unless you set AllowFixes to Yes.
 Parameters:
   TrustedPrincipal:
     Type: String
@@ -10,7 +10,14 @@ Parameters:
   ExternalId:
     Type: String
     Default: "@@EXTERNAL@@"
-    Description: Belongs to your organisation in Compliance and Security. The role only works together with it.
+    Description: Belongs to your organisation in Compliance and Security. The roles only work together with it.
+  AllowFixes:
+    Type: String
+    Default: "No"
+    AllowedValues: ["No", "Yes"]
+    Description: No keeps everything read-only. Yes adds a second role, ScanFabricFix, with which admins of Compliance and Security can run the fixes they confirm there. You can change this later by updating the stack.
+Conditions:
+  Fixes: !Equals [!Ref AllowFixes, "Yes"]
 Resources:
   Role:
     Type: AWS::IAM::Role
@@ -38,6 +45,31 @@ Resources:
                 Resource: "*"
                 Action:
 @@EXTRA@@
+  FixRole:
+    Type: AWS::IAM::Role
+    Condition: Fixes
+    Properties:
+      RoleName: ScanFabricFix
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Ref TrustedPrincipal
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                sts:ExternalId: !Ref ExternalId
+      Policies:
+        - PolicyName: fixes
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Resource: "*"
+                Action:
+@@FIXES@@
 Outputs:
   RoleArn:
     Value: !GetAtt Role.Arn
