@@ -54,7 +54,7 @@ An admin adds people under **Users and sign-in**. Each new user gets a temporary
 | See databases, tables, migrations, endpoints and their history | Yes | Yes | Yes |
 | See rows of data and database sign-in details (never passwords) | No | Yes | Yes |
 | Connect databases, run migrations, create endpoints and API keys | No | Yes | Yes |
-| Manage users, roles and single sign-on | No | No | Yes |
+| Manage users, roles, single sign-on and email notifications | No | No | Yes |
 
 Role changes and turned-off accounts take effect at once. API keys belong to the app, not to a person, so they keep working when a user leaves. The app always keeps at least one admin who signs in with a password.
 
@@ -70,6 +70,27 @@ This needs HTTPS, because Microsoft only returns people to HTTPS addresses, and 
 6. In DB Fabric, open **Users and sign-in**, then **Single sign-on**, and enter the tenant ID, client ID, secret and address.
 
 Instead of app roles you can use the object IDs of security groups, if you add the groups claim to the ID token under **Token configuration**. People who sign in this way get their role from Entra ID each time, and are asked to sign in again after 12 hours. To cut someone off at once, turn their account off in DB Fabric as well.
+
+## Email notifications
+
+An admin turns these on under **Notifications**, and chooses for each recipient which activities to hear about:
+
+- a migration finishes, fails or is stopped
+- an API endpoint fails because its database does not answer (at most one email an hour for each endpoint; ordinary API calls are never emailed)
+- databases, migrations, endpoints, API keys, users or single sign-on settings are changed
+
+Emails go out through your own mail server (SMTP) or Microsoft 365. Press **Send a test email** before saving. If the mail server is down, the app tries again for about two and a half hours, and **Sent emails** shows what happened to each one. A broken mail server never holds up a migration or an API call. Many cloud providers block port 25, so use 587 or 465.
+
+### Microsoft 365
+
+Microsoft is phasing out signing in to its mail server with a password, so use the **Microsoft 365** option. The server must be able to open `login.microsoftonline.com` and `graph.microsoft.com`.
+
+1. In the Microsoft Entra admin center, open **App registrations** and create an app, or use the one for single sign-on.
+2. Under **API permissions**, add the Microsoft Graph **application** permission `Mail.Send` and grant admin consent.
+3. Under **Certificates & secrets**, create a client secret and copy its value.
+4. In DB Fabric, enter the tenant ID, client ID, secret, and the mailbox to send from.
+
+That permission lets the app send as any mailbox in your company. To limit it to one, skip step 2 and use [role based access control for applications](https://learn.microsoft.com/exchange/permissions-exo/application-rbac) in Exchange Online with the role `Application Mail.Send`.
 
 ## Back up
 

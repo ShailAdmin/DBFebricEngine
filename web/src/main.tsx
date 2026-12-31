@@ -9,6 +9,7 @@ import { EndpointEditor, Endpoints } from "./pages/Endpoints";
 import { Keys } from "./pages/Keys";
 import { MigrationEditor } from "./pages/MigrationEditor";
 import { MigrationPage, Migrations } from "./pages/Migrations";
+import { Notifications } from "./pages/Notifications";
 import { Overview } from "./pages/Overview";
 import { SignIn } from "./pages/SignIn";
 import { Users } from "./pages/Users";
@@ -33,6 +34,7 @@ function screen(path: string, session: Session) {
   }
   if (area === "endpoints") return id ? <EndpointEditor key={id} id={id === "new" ? null : +id} /> : <Endpoints />;
   if (area === "users" && session.role === "admin") return <Users me={session.user!} />;
+  if (area === "notifications" && session.role === "admin") return <Notifications />;
   if (area === "keys") return <Keys />;
   if (area === "account") return <Account session={session} />;
   return <Empty title="This page does not exist" action={<Link to="/" className="btn">Go to the overview</Link>}>The address may be old, or the item was deleted.</Empty>;
@@ -57,7 +59,7 @@ function App() {
   if (session.must_change) return (
     <main className="bare stack"><h1>Choose your own password</h1><p className="none">You signed in with a temporary password. Pick a new one to continue.</p><PasswordForm label="Set password" onDone={load} /></main>
   );
-  const nav = session.role === "admin" ? [...NAV, ["/users", "Users and sign-in", "users"]] : NAV;
+  const nav = session.role === "admin" ? [...NAV, ["/users", "Users and sign-in", "users"], ["/notifications", "Notifications", "mail"]] : NAV;
   return (
     <RoleCtx.Provider value={session.role ?? "reader"}>
     <div className="shell">

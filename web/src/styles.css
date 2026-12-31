@@ -247,3 +247,9 @@ fieldset:disabled .input, fieldset:disabled select { background: var(--cloth); c
 .choices input { margin: 4px 0 0; accent-color: var(--ink); flex: none; } .choices span { color: var(--soft); font-size: .93rem; } .choices strong { display: block; color: var(--ink); font-size: 1rem; font-weight: 620; }
 .steps ol { margin: 0; padding-left: 20px; display: grid; gap: 10px; } .steps .secret { margin-top: 6px; }
 .steps ol { margin-top: 12px; }
+
+/* notifications */
+.recipient { border-top: 1px solid var(--line); padding-top: 14px; display: grid; gap: 12px; } .recipient .pick .input { flex: 1; min-width: 0; }
+.events { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 8px 20px; } .events .check, .check.top { align-items: flex-start; } .events input, .check.top input { margin-top: 4px; flex: none; }
+.saverow { grid-column: 1 / -1; display: grid; gap: 14px; justify-items: start; }
+@media (max-width: 620px) { .recipient .pick { flex-wrap: wrap; } .recipient .pick .input { flex-basis: 100%; } }

@@ -2,3 +2,4 @@
 pytest==9.2.0
 pytest-xdist
 httpx==0.29.0
+aiosmtpd==1.4.6

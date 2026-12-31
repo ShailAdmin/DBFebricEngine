@@ -66,7 +66,7 @@ def test_every_route_checks_the_role(client):
             assert status(anonymous) == 401, (method, path)
             if path == "/internal/password":
                 continue
-            admin_only = path.startswith(("/internal/users", "/internal/sso"))
+            admin_only = path.startswith(("/internal/users", "/internal/sso", "/internal/email"))
             changes = method != "GET" or path.endswith("/rows")
             assert (status(reader) == 403) == (admin_only or changes), (method, path)
             assert (status(maintainer) == 403) == admin_only, (method, path)

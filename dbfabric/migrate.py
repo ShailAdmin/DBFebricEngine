@@ -6,6 +6,7 @@ import json
 import logging
 import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
@@ -188,14 +189,25 @@ def group_plans(target: Connector, plans: list[Plan]) -> list[list[Plan]]:
 
 
 class Runner:
-    def __init__(self, store: Store, pool: Pool):
-        self.store, self.pool = store, pool
+    def __init__(self, store: Store, pool: Pool, finished: Callable[[int], None] | None = None):
+        """`finished` is called with the run's id whenever a run ends, however it ends."""
+        self.store, self.pool, self.finished = store, pool, finished
         self.jobs = ThreadPoolExecutor(max_workers=3, thread_name_prefix="migration")
         self.lock = threading.Lock()
+        cut_short = store.all("SELECT id FROM runs WHERE status IN ('queued','running')")
         store.run("UPDATE runs SET status='failed', finished=?, error='The app was restarted during this run. Tables marked done are complete.' "
                   "WHERE status IN ('queued','running')", time.time())
+        for r in cut_short:
+            self._tell(r["id"])
 
-    def start(self, migration_id: int) -> int:
+    def _tell(self, rid: int) -> None:
+        if self.finished:
+            try:
+                self.finished(rid)
+            except Exception:
+                log.exception("reporting the end of run %s failed", rid)
+
+    def start(self, migration_id: int, actor: str | None = None) -> int:
         with self.lock:
             if self.store.one("SELECT id FROM runs WHERE migration_id=? AND status IN ('queued','running')", migration_id):
                 raise ConnectorError("This migration is already running.")
@@ -203,7 +215,7 @@ class Runner:
             spec = json.loads(row["spec"])
             tables = [{"source": t["source"], "target": t.get("target") or t["source"], "status": "waiting", "read": 0, "written": 0, "total": None}
                       for t in spec["tables"]]
-            rid = self.store.run("INSERT INTO runs(migration_id, status, created, tables) VALUES (?,?,?,?)", migration_id, "queued", time.time(), json.dumps(tables))
+            rid = self.store.run("INSERT INTO runs(migration_id, status, created, tables, actor) VALUES (?,?,?,?,?)", migration_id, "queued", time.time(), json.dumps(tables), actor)
         self.jobs.submit(self._run, rid, row, spec, tables)
         return rid
 
@@ -287,6 +299,7 @@ class Runner:
                         c.close()
                     except Exception:
                         log.debug("closing a connector failed", exc_info=True)
+            self._tell(rid)
 
     def _load(self, rid: int, source: Connector, target: Connector, spec: dict, group: list[Plan], tables: list[dict]) -> None:
         schema = spec.get("source_schema") or source.default_schema()

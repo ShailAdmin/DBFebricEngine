@@ -47,6 +47,12 @@ UPGRADES = [
     CREATE UNIQUE INDEX users_external ON users(source, external_id) WHERE external_id IS NOT NULL;
     CREATE TABLE settings (name TEXT PRIMARY KEY, value BLOB NOT NULL);
     """,
+    """
+    ALTER TABLE runs ADD COLUMN actor TEXT;
+    CREATE TABLE emails (id INTEGER PRIMARY KEY, created REAL NOT NULL, event TEXT NOT NULL, recipient TEXT NOT NULL, subject TEXT NOT NULL,
+      text TEXT NOT NULL, page TEXT NOT NULL, status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, next_try REAL NOT NULL, sent REAL, error TEXT);
+    CREATE INDEX emails_waiting ON emails(status, next_try);
+    """,
 ]
 
 
