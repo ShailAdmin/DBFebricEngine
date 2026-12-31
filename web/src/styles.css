@@ -284,5 +284,5 @@ dialog .panel.narrow { border: 0; padding: 0; max-width: none; }
 @media (max-width: 1180px) { .profile > :last-child { order: -1; } }
 
 /* company name */
-.brand span { display: grid; line-height: 1.25; } .brand small { font-size: .8rem; font-weight: 450; color: #cdd2ee; } .signin footer { margin-top: 12px; }
+.brand span { display: grid; line-height: 1.25; } .brand small { font-size: .8rem; font-weight: 450; color: #cdd2ee; } .logo { height: 44px; display: block; justify-self: start; } .signin .logo { height: 54px; margin-bottom: 20px; }
 @media (max-width: 900px) { .shell { grid-template-rows: auto 1fr; } }

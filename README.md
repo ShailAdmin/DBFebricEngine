@@ -1,6 +1,6 @@
 # DB Fabric Engine
 
-Info Solution Pvt Ltd
+<img src="web/public/logo.svg" alt="Info Solution Pvt Ltd" height="56">
 
 A self-hosted web app for a Linux VM that does two things:
 

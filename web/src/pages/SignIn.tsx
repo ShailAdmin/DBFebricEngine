@@ -43,6 +43,7 @@ export function SignIn({ session, onDone }: { session: Session; onDone: () => vo
         </div>
       </section>
       <form onSubmit={submit}>
+        <img className="logo" src="/logo.svg" alt={session.company} />
         <h1>{session.setup ? "Create your account" : "Sign in to DB Fabric"}</h1>
         <p>{session.setup ? "This is a new installation. The setup code proves that you control the server. The installer printed it." : "Move data between databases and serve it as APIs."}</p>
         {session.setup && <Field label="Setup code">{(id) => <Input id={id} required autoFocus value={code} onChange={(e) => setCode(e.target.value)} />}</Field>}
@@ -53,7 +54,6 @@ export function SignIn({ session, onDone }: { session: Session; onDone: () => vo
         {error && <Notice>{error}</Notice>}
         <Button type="submit" kind="main" busy={busy}>{session.setup ? "Create account" : "Sign in"}</Button>
         {session.sso && !session.setup && <a className="btn" href="/internal/sso/start">Sign in with Microsoft</a>}
-        <footer className="small">{session.company}</footer>
       </form>
     </main>
   );
