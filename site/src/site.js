@@ -1,6 +1,14 @@
 {
   const $ = (s) => document.querySelector(s), all = (s) => [...document.querySelectorAll(s)];
 
+  // In the test version there is no domain yet, so the app is on another port of this same server.
+  const { app, appPort } = document.documentElement.dataset;
+  if (appPort) {
+    const here = `http://${location.hostname}:${appPort}`;
+    all(`a[href^="${app}"]`).forEach((a) => { a.href = here + a.getAttribute("href").slice(app.length); });
+    all("form[action]").forEach((f) => { f.action = here + f.getAttribute("action").slice(app.length); });
+  }
+
   const nav = $("#nav"), menu = $(".menu");
   const setMenu = (open) => { nav.classList.toggle("open", open); menu.setAttribute("aria-expanded", open); };
   menu.onclick = () => setMenu(!nav.classList.contains("open"));
