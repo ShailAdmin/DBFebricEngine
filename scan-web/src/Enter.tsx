@@ -11,7 +11,11 @@ export function Enter({ session, path, onDone }: { session: Session; path: strin
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [next, setNext] = useState("");
-  useEffect(() => { setError(""); if (way === "signup") fetch("/platform/info").then((r) => r.json()).then((d) => setPlans(d.plans)); }, [way]);
+  useEffect(() => { setError(""); if (way === "signup") fetch("/platform/info").then((r) => r.json()).then((d: { plans: PlanRow[] }) => {
+    setPlans(d.plans);
+    const asked = new URLSearchParams(location.search).get("plan"); // the website's plan buttons
+    if (d.plans.some((p) => p.id === asked && p.price_month !== null)) setV((x) => ({ ...x, plan: asked! }));
+  }); }, [way]);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
