@@ -46,7 +46,7 @@ def to_fix(store: Store, org: int, target: int, account: str, cis: bool) -> list
     for cid, rs in groups.items():
         c = ALL[cid]
         out.append({"id": cid, "title": c.title, "severity": SEVERITIES[min(r["severity"] for r in rs)], "area": c.area, "why": c.why, "fix": c.fix, "link": c.link, "aws": c.aws, "cis": [n.rstrip("~") for n in c.cis] if cis else [],
-                    "n": len(rs), "found": [{"name": r["title"] or r["name"], "region": r["region"], "detail": r["detail"], "command": command(r)} for r in rs[:5]]})
+                    "n": len(rs), "found": [{"id": r["id"], "name": r["title"] or r["name"], "region": r["region"], "detail": r["detail"], "command": command(r)} for r in rs[:5]]})
     return sorted(out, key=lambda x: (SEVERITIES.index(x["severity"]), -x["n"]))
 
 

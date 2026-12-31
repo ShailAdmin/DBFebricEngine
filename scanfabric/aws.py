@@ -1,7 +1,8 @@
 """Amazon Web Services: signing in to one account or a whole organisation, and reading from it.
 
 Nothing here can change an account: every call is checked against READS before it leaves this server, and roles are
-used with a session policy that allows less than the role itself may."""
+used with a session policy that allows less than the role itself may. The one exception is changing_session, for the
+fixes in fixes.py, which use a role of their own."""
 
 from __future__ import annotations
 
@@ -32,7 +33,7 @@ CONFIG = Config(retries={"mode": "adaptive", "max_attempts": 6}, connect_timeout
 AUDIT = "arn:aws:iam::aws:policy/SecurityAudit"
 # What the checks need and AWS's SecurityAudit policy leaves out. Most are in newer versions of that policy too.
 EXTRA = ["account:GetAlternateContact", "bedrock:GetGuardrail", "bedrock:GetModelInvocationLoggingConfiguration", "bedrock:ListGuardrails", "bedrock:ListKnowledgeBases",
-         "cloudwatch:ListMetrics", "ec2:GetEbsEncryptionByDefault", "ec2:GetSnapshotBlockPublicAccessState", "ecr:GetRegistryScanningConfiguration", "elasticfilesystem:DescribeFileSystems", "iam:ListOrganizationsFeatures",
+         "cloudwatch:GetMetricStatistics", "cloudwatch:ListMetrics", "cost-optimization-hub:ListEnrollmentStatuses", "cost-optimization-hub:ListRecommendations", "ec2:GetEbsEncryptionByDefault", "ec2:GetSnapshotBlockPublicAccessState", "ecr:GetRegistryScanningConfiguration", "elasticfilesystem:DescribeFileSystems", "iam:ListOrganizationsFeatures",
          "iam:ListServiceSpecificCredentials", "inspector2:BatchGetAccountStatus", "logs:DescribeDeliveries", "logs:DescribeDeliverySources", "macie2:GetMacieSession",
          "organizations:DescribeResourcePolicy", "s3:GetBucketOwnershipControls", "secretsmanager:GetResourcePolicy"]
 DENIED = {"AccessDenied", "AccessDeniedException", "UnauthorizedOperation", "AuthorizationError", "AuthorizationErrorException", "UnauthorizedException", "Client.UnauthorizedOperation"}
@@ -75,15 +76,23 @@ def _only_reads(model, **_: Any) -> None:
         raise Failed("NotARead", f"This service does not make the call {model.name}, because it could change something.")
 
 
-def _session(credentials=None, keys: dict | None = None) -> boto3.Session:
+def changing_session(credentials: dict, operation: str) -> boto3.Session:
+    """Only for fixes.py: a session that may read, and make this one kind of change."""
+    def guard(model, **_: Any) -> None:
+        if model.name != operation and not READS.match(model.name):
+            raise Failed("NotAllowed", f"This fix does not make the call {model.name}.")
+    return _session(keys={"access_key": credentials["AccessKeyId"], "secret_key": credentials["SecretAccessKey"], "token": credentials["SessionToken"]}, guard=guard)
+
+
+def _session(credentials=None, keys: dict | None = None, guard=_only_reads) -> boto3.Session:
     core = botocore.session.get_session()
     core.register_component("data_loader", _loader)
     if keys:
-        core.set_credentials(keys["access_key"], keys["secret_key"])
+        core.set_credentials(keys["access_key"], keys["secret_key"], keys.get("token"))
     elif credentials is not None:
         core._credentials = credentials
     core.set_default_client_config(CONFIG)
-    core.register("before-call", _only_reads)
+    core.register("before-call", guard)
     return boto3.Session(botocore_session=core, region_name=HOME)
 
 
@@ -199,7 +208,7 @@ def refused(exc: Exception, role: str) -> str:
     if "service control policy" in text:
         return "A policy of the organisation forbids getting into this account."
     if isinstance(exc, ClientError) and exc.response["Error"].get("Code") in DENIED:
-        return f"The role {role} is missing in this account, or does not trust this service. In a member account the second stack creates it: in CloudFormation, StackSets, ScanFabricReadOnly, the tab Stack instances shows whether it worked there."
+        return f"The role {role} is missing in this account, or does not trust this service. The stack for the whole organisation creates it: in the management account, in CloudFormation, StackSets, ScanFabricReadOnly, the tab Stack instances shows whether it worked there."
     return f"AWS said: {text[:200]}"
 
 
@@ -253,17 +262,22 @@ def members(first: boto3.Session, own: str, config: dict, every: bool = False) -
     return found if every else kept(found, config, "account")[0]
 
 
-def template(principal: str, external_id: str, whole: bool = False, at: str = "") -> str:
-    """CloudFormation that lets this service in: the role for one account, or a stack that puts that role into every member account.
-
-    They are two stacks on purpose. In a single one, a failure in either part, such as a role that exists already or
-    trusted access that is off, makes CloudFormation take back everything, and no account has the role."""
+def template(principal: str, external_id: str, fixes: list[str], whole: bool = False, at: str = "") -> str:
+    """CloudFormation that lets this service in. For one account it holds the role. For an organisation the same stack
+    also holds a StackSet, which puts the role into every member account, because AWS never deploys a StackSet to the
+    management account. The role has the same logical name in both, so a stack for one account can be updated to the one
+    for the organisation, and keeps its role. `fixes` are the actions of the second role, which is off by default."""
     folder = Path(__file__).parent
-    role = (folder / "role.yaml").read_text().replace("@@PRINCIPAL@@", principal).replace("@@EXTERNAL@@", external_id).replace("@@EXTRA@@", "\n".join(f"                  - {a}" for a in EXTRA))
+    listed = lambda actions: "\n".join(f"                  - {a}" for a in actions)  # noqa: E731
+    one = (folder / "role.yaml").read_text()
+    for mark, value in (("@@PRINCIPAL@@", principal), ("@@EXTERNAL@@", external_id), ("@@EXTRA@@", listed(EXTRA)), ("@@FIXES@@", listed(fixes))):
+        one = one.replace(mark, value)
     if not whole:
-        return role
-    start = role.split("Resources:\n")[0].replace("Description: Read-only access", "Description: For every member account, but not the management account. Read-only access", 1)
-    return start + (folder / "organisation.yaml").read_text().replace("@@ROOT@@", f'    Default: "{at}"\n' if at else "").replace("@@ROLE@@", "\n".join(" " * 8 + line if line else "" for line in role.splitlines()))
+        return one
+    root, members = (folder / "organisation.yaml").read_text().split("# ----\n")
+    root = root.replace("@@ROOT@@", f'    Default: "{at}"\n' if at else "")
+    members = members.replace("@@ROLE@@", "\n".join(" " * 8 + line if line else "" for line in one.splitlines()))
+    return one.replace("Conditions:\n", root + "Conditions:\n", 1).replace("\nDescription: ", "\nDescription: For the management account and every member account of an organisation. ", 1).replace("\nOutputs:\n", "\n" + members.rstrip("\n") + "\nOutputs:\n", 1)
 
 
 # ---- reading ----------------------------------------------------------------------

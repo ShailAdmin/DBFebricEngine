@@ -2,12 +2,12 @@
     Type: String
 @@ROOT@@    AllowedPattern: "^(ou-[a-z0-9]{4,32}-[a-z0-9]{8,32}|r-[a-z0-9]{4,32})$"
     Description: The ID of the root of your organisation, such as r-ab12. It is at the top of the tree in AWS Organizations. Or of an organisational unit to cover only that part.
-Resources:
+# ----
   Members:
     Type: AWS::CloudFormation::StackSet
     Properties:
       StackSetName: ScanFabricReadOnly
-      Description: The read-only role for security scans, in every account of the organisation.
+      Description: The role for security scans, in every member account of the organisation.
       PermissionModel: SERVICE_MANAGED
       AutoDeployment:
         Enabled: true
@@ -22,6 +22,8 @@ Resources:
           ParameterValue: !Ref TrustedPrincipal
         - ParameterKey: ExternalId
           ParameterValue: !Ref ExternalId
+        - ParameterKey: AllowFixes
+          ParameterValue: !Ref AllowFixes
       StackInstancesGroup:
         - DeploymentTargets:
             OrganizationalUnitIds:

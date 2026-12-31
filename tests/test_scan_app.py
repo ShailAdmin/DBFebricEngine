@@ -242,7 +242,7 @@ def test_aws_template_names_who_is_trusted(desk, monkeypatch):
     later = time.time() + 11
     monkeypatch.setattr(app_module.time, "time", lambda: later)
     text = desk.boss.get("/internal/aws-role.yaml?whole=true").text
-    assert text.count('Default: "arn:aws:iam::111122223333:role/scanner"') == 2 and "sf-" in text and "@@" not in text
+    assert text.count('Default: "arn:aws:iam::111122223333:role/scanner"') == 2 and "OrganizationRoot" in text and "sf-" in text and "@@" not in text
 
 
 def test_old_sqlite():

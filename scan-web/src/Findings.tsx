@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { ago, type CheckFull, type CheckRow, count, day, get, type Kind, KINDS, type Level, LEVELS, num, type Overview as Data, type Platforms, post } from "./api";
+import { FixButton } from "./Savings";
 import { Button, Copy, Dialog, Empty, Field, Input, Link, Loading, Notice, Page, Segmented, Select, useCan, useData, useParam, useToast } from "./ui";
 
 export const Sev = ({ level }: { level: Level }) => <span className={"sev " + level}>{level[0].toUpperCase() + level.slice(1)}</span>;
@@ -19,7 +20,7 @@ export function Overview() {
   const can = useCan();
   if (!data) return <Page title="Overview">{error ? <Notice>{error}</Notice> : <Loading />}</Page>;
   const [o, list] = data;
-  if (!list.platforms.length) return <Page title="Overview"><Empty title="Connect what you want to look after" action={can && <Link to="/platforms" className="btn main">Connect a platform</Link>}>Start with a cloud account, a server or a web application. A few minutes later you see what is open and how to close it. Scans only read, and never change anything.</Empty></Page>;
+  if (!list.platforms.length) return <Page title="Overview"><Empty title="Connect what you want to look after" action={can && <Link to="/platforms" className="btn main">Connect a platform</Link>}>Start with a cloud account, a server or a web application. A few minutes later you see what is open, how to close it, and where you can save money. Scans only read, and never change anything.</Empty></Page>;
   if (o.score === null) return <Page title="Overview"><Empty title="Nothing has been scanned yet" action={<Link to="/platforms" className="btn main">Go to platforms</Link>}>Your platforms are connected. Start a scan to see where you stand.</Empty></Page>;
   const more = target ? `&target=${target}` : "";
   return (
@@ -118,7 +119,8 @@ export function CheckPage({ id }: { id: string }) {
                 {f.accepted_why && <p className="quote small">{f.accepted_why}<br />{f.accepted_by}{f.accepted_until ? `, until ${day(f.accepted_until)}` : ", without an end date"}</p>}
               </div>
               <span className="since">{show === "fixed" ? `Fixed ${ago(f.fixed)}` : `Since ${day(f.first_seen)}`}</span>
-              {show === "open" && f.command && <div className="command"><code>{f.command}</code><Copy text={f.command} label="" /></div>}</li>)}</ul>}
+              {show === "open" && f.command && <div className="command"><code>{f.command}</code><Copy text={f.command} label="" /></div>}
+              {show === "open" && c.fixable && <div className="fixit"><FixButton what={{ kind: "finding", id: f.id }} onDone={reload} /></div>}</li>)}</ul>}
           {c.counts[show] > 100 && <div className="actions"><Button disabled={!at} onClick={() => setAt(at - 100)}>Back</Button><span className="none">{at + 1} to {at + c.findings.length} of {num(c.counts[show])}</span><Button disabled={at + 100 >= c.counts[show]} onClick={() => setAt(at + 100)}>Next</Button></div>}
         </div>
         <aside className="panel fix">
