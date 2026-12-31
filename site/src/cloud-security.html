@@ -97,10 +97,22 @@
   </div>
   <figure><img loading="lazy" src="img/security-findings.webp" width="1500" height="821" alt="A list of findings with their severity, what should be true, the area and platform, and how many are open, accepted and fine."><figcaption>The list of findings, with made-up data.</figcaption></figure>
   <div class="facts">
-    <div><h3>Steps you can follow</h3><p>Every check comes with its reason and the steps to fix it, and some with a command to copy. You make the changes yourself.</p></div>
+    <div><h3>Steps you can follow</h3><p>Every check comes with its reason and the steps to fix it, and some with a command to copy. You decide what to change, and when.</p></div>
     <div><h3>Scans on a schedule</h3><p>Clouds and web applications are scanned every week on Free and every day on the other plans. Servers report every night.</p></div>
     <div><h3>Risks you accept</h3><p>If something is meant to be that way, accept it with a reason and an end date. It then stops counting as open.</p></div>
     <div><h3>Reports to share</h3><p>Download the findings as a spreadsheet, or print a report for management or an auditor.</p></div>
+  </div>
+</section>
+
+<section class="wrap band access" id="costs">
+  <div class="lead">
+    <h2>See what your cloud could cost less</h2>
+    <p>Each cloud scan also looks for what you pay for without using it, for one account or the whole organisation. This does not change your security score.</p>
+  </div>
+  <div class="facts">
+    <div><h3>What it finds</h3><p>On AWS: idle servers and databases, loose disks and addresses, old snapshots, and logs that are kept forever. On Azure and Google Cloud, it covers less, mainly loose disks.</p></div>
+    <div><h3>What you could save</h3><p>You see an estimate for each month where one can be made. Your real prices can differ, for example because of discounts.</p></div>
+    <div><h3>What you can do about it</h3><p>Each recommendation lists the options that fit the resource, and what to check before you decide.</p></div>
   </div>
 </section>
 
@@ -111,7 +123,7 @@
       <p>Scans do not change your systems. You decide what is connected, and you can take the access away at any time.</p>
     </div>
     <div class="facts">
-      <div><h3>Clouds: read-only access</h3><p>On AWS you create a role that can only read, and that only works with a secret ID made for your organisation. Azure and Google Cloud use read-only roles too.</p></div>
+      <div><h3>Clouds: read-only access</h3><p>On AWS you create a role that can only read, and that only works with a secret ID made for your organisation. Azure and Google Cloud scans use read-only roles too.</p></div>
       <div><h3>Servers: a script you run</h3><p>You run it on the server yourself, so nothing has to be opened in your firewall. It never sends passwords, keys, files or logs.</p></div>
       <div><h3>Web applications: proof first</h3><p>We request nothing until a DNS record or a file on the site proves that it is yours. The scan then sends harmless test values.</p></div>
       <div><h3>Your team: roles</h3><p>Readers see findings, maintainers connect and scan, and admins manage users. The audit log records who did what.</p></div>
@@ -138,7 +150,7 @@
   <h2>Questions people ask first</h2>
   <div>
     <details><summary>Does a good score mean that we are certified?</summary><p>No. The score shows how many of our checks are fine. It can help you prepare for an audit, but it is not a certificate, an audit or a penetration test.</p></details>
-    <details><summary>Does it fix problems for us?</summary><p>No. It tells you what to do, and your team decides when to do it. The access you give it cannot change anything.</p></details>
+    <details><summary>Does it fix problems for us?</summary><p>Mostly it tells you what to do, and your team does it. On AWS, an admin can also run nine fixes from the console, such as encrypting new disks by default. None of them deletes or interrupts anything, and each can be turned back. The admin sees the exact change and confirms it. This is a preview and off at first: we have to allow it, and you have to create a second role for it and turn it on for each account. Scans never use that role, and only read.</p></details>
     <details><summary>Can it check servers in our own office or data centre?</summary><p>Yes, if they run Linux and can reach our service over HTTPS. You run a script on each one.</p></details>
     <details><summary>Does it read our source code?</summary><p>No. It looks at web applications from outside and at the settings of servers and clouds.</p></details>
     <details><summary>How do we pay?</summary><p>Create an account and choose a plan, and we will write to you about payment. You do not need a card to start, and nothing is charged online. A year costs the same as 10 months.</p></details>
