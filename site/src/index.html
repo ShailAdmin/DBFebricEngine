@@ -55,7 +55,7 @@
       <p>Choose a table or write a SELECT, name the fields, and shape the answer. An endpoint can also add, update or delete records.</p>
     </div>
     <div class="call">
-      <div><h3>Your application asks</h3><pre><code>GET /api/customers/7
+      <div><h3>Your application asks</h3><pre><code>GET /o/your-name/api/customers/7
 X-API-Key: YOUR_KEY</code></pre>
         <h3>The endpoint you set up</h3>
         <dl><div><dt>Table</dt><dd>customers</dd></div><div><dt>Which record</dt><dd>id is the value in the address</dd></div><div><dt>Fields</dt><dd>id, name, address.city, address.country</dd></div></dl></div>
@@ -129,8 +129,9 @@ X-API-Key: YOUR_KEY</code></pre>
 <section class="wrap band faq" id="questions">
   <h2>Questions people ask first</h2>
   <div>
-    <details><summary>How do we pay?</summary><p>Create an account and choose a plan, and we will write to you about payment. You do not need a card to start. A year costs the same as 10 months.</p></details>
-    <details><summary>How does DB Fabric reach our database?</summary><p>Over the network, with a database user you create for it. Your firewall has to allow the address of the DB Fabric server. For a connection that is only copied from or only read by APIs, give that user read-only rights.</p></details>
+    <details><summary>How do we pay?</summary><p>Create an account and choose a plan, and we will write to you about payment. You do not need a card to start, and nothing is charged online. A year costs the same as 10 months.</p></details>
+    <details><summary>What happens when a trial or plan ends?</summary><p>We email you before the last day. Everything keeps running for 7 more days, then copies and APIs stop. Nothing is deleted.</p></details>
+    <details><summary>How does DB Fabric reach our database?</summary><p>Over the network, with a database user you create for it. Your firewall has to allow the address of the DB Fabric server. A database that can only be reached inside your own network does not work with the hosted service. For a connection that is only copied from or only read by APIs, give that user read-only rights.</p></details>
     <details><summary>Do you keep a copy of our data?</summary><p>Rows pass through the server while they are copied or while an API call is answered. What stays is your setup: connections, mappings, endpoints, users and history.</p></details>
     <details><summary>What happens if a copy fails halfway?</summary><p>On databases with transactions, such as PostgreSQL, MySQL, SQL Server and Oracle, each table is saved in one go, so a failed run leaves it as it was. DynamoDB, MongoDB, Cassandra, ClickHouse, Elasticsearch, OpenSearch, Redis and BigQuery have no such transaction here, so rows written before the failure stay.</p></details>
     <details><summary>How fresh is live sync?</summary><p>It looks for changes every few seconds. Large tables need a column that shows when a row last changed, ideally with an index. Tables without one can have at most 500,000 rows.</p></details>
