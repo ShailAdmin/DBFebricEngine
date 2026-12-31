@@ -88,9 +88,7 @@ def _subscriptions(config: dict, t: Tokens) -> list[tuple[str, str]]:
 
 def test(config: dict, secrets: dict, external_id: str, own: bool) -> dict:
     every = [{"id": i, "name": n} for i, n in _subscriptions(config, tokens(config, secrets))]
-    accounts, out = kept(every, config) if config["whole"] else (every, [])
-    if not accounts:
-        raise Problem("Every subscription is left out. Choose at least one.")
+    accounts, out = kept(every, config, "subscription") if config["whole"] else (every, [])
     return {"accounts": accounts, "unreachable": [], "left_out": out}
 
 

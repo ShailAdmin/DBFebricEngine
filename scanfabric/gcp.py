@@ -122,9 +122,7 @@ def _organisations(config: dict, t: Tokens) -> list[tuple[str, str]]:
 
 def _look(config: dict, t: Tokens) -> tuple[list[dict], list[dict]]:
     every = [{"id": i, "name": n, "number": number} for i, n, number in _projects(config, t)]
-    accounts, out = kept(every, config) if config["whole"] else (every, [])
-    if not accounts:
-        raise Problem("Every project is left out. Choose at least one.")
+    accounts, out = kept(every, config, "project") if config["whole"] else (every, [])
     return accounts, out
 
 

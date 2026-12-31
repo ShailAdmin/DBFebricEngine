@@ -145,7 +145,7 @@ def test_all_subscriptions(tmp_path, monkeypatch):
     config["leave_out"] = SUB
     got = azure.test(config, secrets, "x", True)
     assert [a["name"] for a in got["accounts"]] == ["Shop"] and [a["name"] for a in got["left_out"]] == ["Main"]
-    with pytest.raises(Problem, match="left out"):
+    with pytest.raises(Problem, match="All 2 subscriptions are in the field"):
         azure.test(config | {"leave_out": f"{SUB}, {SUB2}"}, secrets, "x", True)
     with pytest.raises(Problem, match="room for 1"):
         azure.places(config | {"leave_out": ""}, secrets, "x", True, 1)

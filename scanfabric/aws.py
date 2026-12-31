@@ -162,9 +162,7 @@ def test(config: dict, secrets: dict, external_id: str, own: bool) -> dict:
         if not config["whole"]:
             return {"accounts": [{"id": me["Account"], "name": alias(first) or me["Account"]}], "unreachable": []}
         every = members(first, me["Account"], config, True)
-        accounts, out = kept(every, config)
-        if not accounts:
-            raise Problem("Every account is left out. Choose at least one.")
+        accounts, out = kept(every, config, "account")
 
         def closed(a: dict) -> bool:
             if a["id"] == me["Account"]:
@@ -212,13 +210,17 @@ def members(first: boto3.Session, own: str, config: dict, every: bool = False) -
     """The active accounts of the organisation, without the ones to leave out unless `every` is true."""
     try:
         pages = _client(first, "organizations", HOME).get_paginator("list_accounts").paginate()
-        found = [{"id": a["Id"], "name": a["Name"]} for page in pages for a in page["Accounts"] if (a.get("State") or a.get("Status")) == "ACTIVE"]
+        found, closed = [], []
+        for a in (a for page in pages for a in page["Accounts"]):  # AWS is replacing Status with State, so an account with neither counts as open
+            (found if (a.get("State") or a.get("Status") or "ACTIVE") == "ACTIVE" else closed).append({"id": a["Id"], "name": a["Name"]})
     except ClientError as exc:
         if exc.response["Error"].get("Code") in DENIED:
             raise Problem("The accounts of the organisation cannot be listed from here. Use the management account, or an account that is a delegated administrator of AWS Organizations.") from None
         raise
+    if not found:
+        raise Problem(f"AWS named no active account in this organisation{f', only {len(closed)} that are closed, suspended or not active yet' if closed else ''}. Check in AWS Organizations that this is the right management account.")
     found.sort(key=lambda a: (a["id"] != own, a["name"]))
-    return found if every else kept(found, config)[0]
+    return found if every else kept(found, config, "account")[0]
 
 
 def template(principal: str, external_id: str, whole: bool = False) -> str:

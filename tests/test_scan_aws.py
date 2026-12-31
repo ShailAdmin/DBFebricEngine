@@ -93,6 +93,29 @@ def test_accounts_of_an_organisation(cloud, monkeypatch):
     assert got["unreachable"] == [ids["Data"]] and [a["name"] for a in got["left_out"]] == ["Old"]
 
 
+def test_nothing_to_scan_is_explained(cloud, monkeypatch, tmp_path):
+    boto3.client("organizations").create_organization(FeatureSet="ALL")
+    config, secrets = aws.clean({"auth": "server", "whole": True, "leave_out": "123456789012"}, {}, True)
+    with pytest.raises(Problem, match="The only account, .*123456789012.*leave out"):
+        aws.test(config, secrets, "x", True)
+    lab = ScanLab(tmp_path)  # a platform that was saved like this before
+    s = lab.scan(lab.target("aws", config, secrets))
+    assert s["status"] == "failed" and "nothing to scan" in s["error"]
+
+    def listed(*accounts):
+        class Client:
+            def get_paginator(self, _):
+                return self
+
+            def paginate(self):
+                return [{"Accounts": []}, {"Accounts": [{"Id": str(i) * 12, "Name": f"n{i}", **a} for i, a in enumerate(accounts)]}]
+        monkeypatch.setattr(aws, "_client", lambda *_: Client())
+        return [a["name"] for a in aws.members(None, "0" * 12, {"leave_out": ""})]
+    assert listed({"State": "ACTIVE", "Status": "ACTIVE"}, {"Status": "ACTIVE"}, {}, {"State": "CLOSED"}, {"Status": "SUSPENDED"}) == ["n0", "n1", "n2"]
+    with pytest.raises(Problem, match="only 1 that are closed"):
+        listed({"State": "PENDING_ACTIVATION"})
+
+
 def test_nothing_is_changed(cloud):
     session = aws._session()
     with pytest.raises(Failed):
