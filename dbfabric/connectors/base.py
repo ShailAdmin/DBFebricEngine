@@ -159,6 +159,8 @@ class Connector:
             if f.op == "in":
                 items = f.value if isinstance(f.value, list) else [p.strip() for p in str(f.value).split(",")]
                 return [T.coerce(i, kind) for i in items if i != ""]
+            if kind in ("integer", "decimal") and str(f.value).lower() in ("true", "false"):
+                return int(str(f.value).lower() == "true")  # engines without a boolean type use 0 and 1
             return T.coerce(f.value, kind)
         except T.ConversionError as exc:
             raise ConnectorError(f"The value for “{f.column}” does not fit: {exc}.") from None

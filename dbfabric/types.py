@@ -126,10 +126,18 @@ def to_text(v: Any) -> str:
     return str(v)
 
 
-def coerce(value: Any, kind: str, max_length: int | None = None) -> Any:
-    """Convert a value read from one engine into what `kind` expects."""
+def coerce(value: Any, kind: str, max_length: int | None = None, from_json: bool = False) -> Any:
+    """Convert a value read from one engine into what `kind` expects.
+
+    `from_json` says the value is already-decoded JSON, so the string "5" is
+    the text 5 and not a number, and it needs its quotes when stored as text.
+    """
     if value is None:
         return None
+    if from_json and kind == "json":
+        return json.loads(json.dumps(value, default=json_default))
+    if from_json and kind in ("string", "text"):
+        value = json.dumps(value, default=json_default, ensure_ascii=False)
     if isinstance(value, memoryview):
         value = bytes(value)
     try:

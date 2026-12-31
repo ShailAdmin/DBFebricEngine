@@ -399,8 +399,12 @@ class SqlConnector(Connector):
             if self.purpose == "job" and self.driver == "postgresql":
                 conn = conn.execution_options(isolation_level="REPEATABLE READ")
             result = conn.execution_options(stream_results=True, max_row_buffer=batch).execute(stmt)
+            kinds = {c.name: c.type["kind"] for c in self.columns(schema, table)}
+            # These drivers hand JSON over as text; the others decode it.
+            decode = [i for i, n in enumerate(columns) if kinds[n] == "json"] if self.driver in ("mysql", "mariadb", "sqlite", "snowflake") else []
             for part in result.partitions(batch):
-                yield [tuple(r) for r in part]
+                rows = [tuple(r) for r in part]
+                yield [_decode(r, decode) for r in rows] if decode else rows
 
     def count(self, schema, table, filters=()) -> int:
         stmt = sa.select(sa.func.count()).select_from(self._from(schema, table))
@@ -616,6 +620,17 @@ class SqlWriter(Writer):
                 if seq:
                     self.conn.execute(sa.text(
                         f"select setval(cast(:s as regclass), greatest((select coalesce(max({q.quote(c.name)}), 0) from {full}), 1))"), {"s": seq})
+
+
+def _decode(row: tuple, positions: list[int]) -> tuple:
+    out = list(row)
+    for i in positions:
+        if isinstance(out[i], (str, bytes)):
+            try:
+                out[i] = json.loads(out[i])
+            except ValueError:
+                pass
+    return tuple(out)
 
 
 def _key(values) -> tuple:
