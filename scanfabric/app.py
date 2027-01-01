@@ -21,7 +21,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from pydantic import BaseModel, Field
 
-from . import COMPANY, PRODUCT, __version__, apps, aws, benchmark, fixes, inventory, mail, plans, providers, report, savings, security, server, tagging, web
+from . import COMPANY, PRODUCT, __version__, apps, aws, benchmark, diagram, fixes, inventory, mail, plans, providers, report, savings, security, server, tagging, web
 from .checks import ALL, SEVERITIES
 from .engine import OPEN, Engine, examine, narrowed, next_time, summary
 from .providers import KINDS, LABELS, LIMIT, Problem
@@ -463,10 +463,10 @@ def create_app(store: Store | None = None, clock: bool = True) -> FastAPI:
             counts = {k: store.db.execute(f"SELECT count(*) FROM findings WHERE {where} AND check_id=:check AND {s}", args).fetchone()[0] for k, s in state.items()}
             errors = [dict(r) for r in store.db.execute(f"SELECT account, account_name, region, error FROM results WHERE {where} AND check_id=:check AND error IS NOT NULL LIMIT 60", args)]
             passed = store.db.execute(f"SELECT sum(passed) FROM results WHERE {where} AND check_id=:check", args).fetchone()[0]
-        cis = shows_cis(me["org"])
+        cis, about = shows_cis(me["org"]), inventory.facts(store, me["org_id"], rows)
         return {"id": cid, "title": c.title, "severity": c.severity, "area": c.area, "provider": c.provider, "why": c.why, "fix": c.fix, "link": c.link, "aws": c.aws, "cis": [n.rstrip("~") for n in c.cis] if cis else [], "passed": passed or 0,
                 "counts": counts, "errors": errors, "findings": [{**{k: r[k] for k in ("id", "account", "account_name", "region", "resource", "name", "detail", "title", "first_seen", "last_seen", "fixed", "accepted", "accepted_by", "accepted_why", "accepted_until")},
-                                                                 "severity": SEVERITIES[r["severity"]], "command": report.command(r)} for r in rows], "fixable": cid in fixes.ALL and may_fix(me["org"])}
+                                                                 "severity": SEVERITIES[r["severity"]], "command": report.command(r), "about": about.get(r["id"])} for r in rows], "fixable": cid in fixes.ALL and may_fix(me["org"])}
 
     def mine(ids: list[int], me: dict) -> list[dict]:
         out = []
@@ -662,6 +662,14 @@ def create_app(store: Store | None = None, clock: bool = True) -> FastAPI:
             errors = [dict(r) for r in store.db.execute(f"SELECT kind, error, count(DISTINCT account) AS accounts, count(DISTINCT region) AS regions FROM resource_errors WHERE {where} GROUP BY kind, error ORDER BY accounts DESC, regions DESC LIMIT 12", args)]
         looked = store.one("SELECT 1 FROM resources WHERE org_id=? LIMIT 1", me["org_id"])
         return {**inventory.overview(inventory.rows(store, me["org"], tid, account), inventory.rules(store, me["org"])), "errors": errors, "scanned": bool(looked), "may_tag": may_fix(me["org"])}
+
+    @app.get("/internal/map")
+    def connections(target: int, account: str = Query(max_length=200), rid: str = Query(max_length=1000), me: dict = Depends(reader)):
+        """The flow diagram and the map of one resource."""
+        got = diagram.picture(store, me["org_id"], chosen(target, me), account, rid)
+        if not got:
+            raise HTTPException(404, "This resource is not in the inventory. It may have been deleted, or the next scan lists it.")
+        return got
 
     def wanted_rows(me: dict, target: int | None, account: str, kind: str, text: str, missing: str, used: str) -> list[dict]:
         found = inventory.rows(store, me["org"], chosen(target, me), account, kind, text.strip())

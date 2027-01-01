@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ago, type CheckFull, type CheckRow, count, day, get, type Kind, KINDS, type Level, LEVELS, num, type Overview as Data, type Platforms, post } from "./api";
+import { ago, bytes, type CheckFull, type CheckRow, count, day, get, type Kind, KINDS, type Level, LEVELS, mapOf, num, type Overview as Data, type Platforms, post, utc } from "./api";
 import { FixButton } from "./Savings";
 import { Button, Copy, Dialog, Empty, Field, Input, Link, Loading, Notice, Page, Segmented, Select, useCan, useData, useParam, useToast } from "./ui";
 
@@ -116,6 +116,7 @@ export function CheckPage({ id }: { id: string }) {
             <ul className="found">{c.findings.map((f) => <li key={f.id}>
               {can && show !== "fixed" ? <input type="checkbox" aria-label={`Choose ${f.name}`} checked={picked.includes(f.id)} onChange={() => flip(f.id)} /> : <span />}
               <div className="stack" style={{ gap: 4 }}><strong>{f.title || f.name}</strong><p>{f.detail}</p><span className="where">{f.account_name}{!["server", "web", "global"].includes(f.region) && `, ${f.region}`}{f.resource !== f.name && f.resource !== f.account && !/^[\w-]{1,24}$/.test(f.resource) && <> · <span className="code">{f.resource}</span></>}</span>
+                {f.about && <span className="where">{f.about.created && `Created ${utc(f.about.created)}. `}{f.about.size !== null && `${f.about.size_note}: ${bytes(f.about.size)}. `}<Link to={mapOf(f.about.target_id, f.account, f.about.rid)}>What it is connected with</Link></span>}
                 {f.accepted_why && <p className="quote small">{f.accepted_why}<br />{f.accepted_by}{f.accepted_until ? `, until ${day(f.accepted_until)}` : ", without an end date"}</p>}
               </div>
               <span className="since">{show === "fixed" ? `Fixed ${ago(f.fixed)}` : `Since ${day(f.first_seen)}`}</span>

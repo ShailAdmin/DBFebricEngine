@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 
 from . import inventory, providers, web
 from .providers import Failed, Problem
+from .usage import stamp
 
 log = logging.getLogger("scanfabric")
 WEB = (80, 443, 3000, 5000, 8000, 8008, 8080, 8081, 8088, 8090, 8100, 8443, 8888, 9000, 9090)
@@ -33,6 +34,8 @@ class App:
     wide: bool = True           # reachable for everybody, or only for chosen addresses
     note: str = ""
     names: tuple[str, ...] = ()  # of its certificate. One of them may be the name that visitors use
+    since: float | None = None
+    since_note: str = "Created"  # or Running since, which the cloud only says of servers
 
 
 def address(host: str, port: int, safe: bool | None = None) -> str:
@@ -64,7 +67,7 @@ def balancers(p) -> Iterator[App]:
                     except Failed:  # then the address of the load balancer has to do
                         certificates = {}
                 names = certificates.get(x["Certificates"][0]["CertificateArn"], ())
-            yield App("Load balancer", b["LoadBalancerArn"], b["LoadBalancerName"], address(b["DNSName"].lower(), port, x["Protocol"] in ("HTTPS", "TLS") or port in SAFE), names=tuple(dict.fromkeys(n.lower() for n in names if "*" not in n)))
+            yield App("Load balancer", b["LoadBalancerArn"], b["LoadBalancerName"], address(b["DNSName"].lower(), port, x["Protocol"] in ("HTTPS", "TLS") or port in SAFE), names=tuple(dict.fromkeys(n.lower() for n in names if "*" not in n)), since=stamp(b.get("CreatedTime")))
 
 
 def servers(p) -> Iterator[App]:
@@ -86,7 +89,7 @@ def servers(p) -> Iterator[App]:
                     some |= ports
         name = next((t["Value"] for t in i.get("Tags") or [] if t["Key"] == "Name" and t["Value"]), i["InstanceId"])
         for port in sorted(main_ports(everybody | some)):
-            yield App("Server", f"arn:aws:ec2:{p.region}:{p.account}:instance/{i['InstanceId']}", name if port in (80, 443) else f"{name}:{port}", address(i.get("PublicDnsName") or i["PublicIpAddress"], port), port in everybody, f"Port {port} is open in the security group")
+            yield App("Server", f"arn:aws:ec2:{p.region}:{p.account}:instance/{i['InstanceId']}", name if port in (80, 443) else f"{name}:{port}", address(i.get("PublicDnsName") or i["PublicIpAddress"], port), port in everybody, f"Port {port} is open in the security group", since=stamp(i.get("LaunchTime")), since_note="Running since")
 
 
 def gateways(p) -> Iterator[App]:
@@ -94,22 +97,22 @@ def gateways(p) -> Iterator[App]:
         if a.get("disableExecuteApiEndpoint") or "PRIVATE" in (a.get("endpointConfiguration") or {}).get("types", []):
             continue
         for s in p.get("apigateway", "get_stages", restApiId=a["id"]).get("item") or []:
-            yield App("API", f"arn:aws:apigateway:{p.region}::/restapis/{a['id']}", f"{a['name']}/{s['stageName']}", f"https://{a['id']}.execute-api.{p.region}.amazonaws.com/{s['stageName']}/")
+            yield App("API", f"arn:aws:apigateway:{p.region}::/restapis/{a['id']}", f"{a['name']}/{s['stageName']}", f"https://{a['id']}.execute-api.{p.region}.amazonaws.com/{s['stageName']}/", since=stamp(s.get("createdDate") or a.get("createdDate")))
     for a in p.all("apigatewayv2", "get_apis", "Items"):
         if a["ProtocolType"] == "HTTP" and not a.get("DisableExecuteApiEndpoint"):
-            yield App("API", f"arn:aws:apigateway:{p.region}::/apis/{a['ApiId']}", a["Name"], a["ApiEndpoint"].rstrip("/") + "/")
+            yield App("API", f"arn:aws:apigateway:{p.region}::/apis/{a['ApiId']}", a["Name"], a["ApiEndpoint"].rstrip("/") + "/", since=stamp(a.get("CreatedDate")))
 
 
 def functions(p) -> Iterator[App]:
     for f in p.all("lambda", "list_functions", "Functions"):
         for u in p.all("lambda", "list_function_url_configs", "FunctionUrlConfigs", FunctionName=f["FunctionName"]):
-            yield App("Function", f["FunctionArn"], f["FunctionName"], u["FunctionUrl"], u["AuthType"] == "NONE", "" if u["AuthType"] == "NONE" else "Callers have to sign in with IAM")
+            yield App("Function", f["FunctionArn"], f["FunctionName"], u["FunctionUrl"], u["AuthType"] == "NONE", "" if u["AuthType"] == "NONE" else "Callers have to sign in with IAM", since=stamp(u.get("CreationTime")))
 
 
 def runners(p) -> Iterator[App]:
     for s in p.all("apprunner", "list_services", "ServiceSummaryList"):
         if s["Status"] == "RUNNING" and s.get("ServiceUrl"):
-            yield App("App Runner", s["ServiceArn"], s["ServiceName"], f"https://{s['ServiceUrl']}/")
+            yield App("App Runner", s["ServiceArn"], s["ServiceName"], f"https://{s['ServiceUrl']}/", since=stamp(s.get("CreatedAt")))
 
 
 def sites(p) -> Iterator[App]:
@@ -120,25 +123,33 @@ def sites(p) -> Iterator[App]:
 
 
 # ---- Azure and Google Cloud ------------------------------------------------------------------
+def made_in_azure(p) -> dict[str, float | None]:
+    """The same question as in the inventory, so it is asked once."""
+    try:
+        return {r["id"].lower(): stamp(r.get("createdTime")) for r in p.pages(f"https://management.azure.com/subscriptions/{p.account}/resources?$expand=createdTime&api-version=2021-04-01", "value", lambda got, _: got.get("nextLink"))}
+    except Failed:  # a date is not worth losing the list of applications
+        return {}
+
+
 def web_apps(p) -> Iterator[App]:
     for s in p.list("Microsoft.Web/sites", "2023-12-01"):
         at = s["properties"]
         if at.get("state", "Running") == "Running" and at.get("defaultHostName"):
-            yield App("Function app" if "functionapp" in (s.get("kind") or "") else "Web app", s["id"], s["name"], f"https://{at['defaultHostName'].lower()}/", at.get("publicNetworkAccess") != "Disabled")
+            yield App("Function app" if "functionapp" in (s.get("kind") or "") else "Web app", s["id"], s["name"], f"https://{at['defaultHostName'].lower()}/", at.get("publicNetworkAccess") != "Disabled", since=made_in_azure(p).get(s["id"].lower()))
 
 
 def container_apps(p) -> Iterator[App]:
     for s in p.list("Microsoft.App/containerApps", "2024-03-01"):
         door = (s["properties"].get("configuration") or {}).get("ingress") or {}
         if door.get("external") and door.get("fqdn"):
-            yield App("Container app", s["id"], s["name"], f"https://{door['fqdn'].lower()}/", not door.get("ipSecurityRestrictions"))
+            yield App("Container app", s["id"], s["name"], f"https://{door['fqdn'].lower()}/", not door.get("ipSecurityRestrictions"), since=made_in_azure(p).get(s["id"].lower()))
 
 
 def cloud_run(p) -> Iterator[App]:
     for s in p.ask(f"https://run.googleapis.com/apis/serving.knative.dev/v1/namespaces/{p.account}/services").get("items") or []:
         url, door = (s.get("status") or {}).get("url"), (s["metadata"].get("annotations") or {}).get("run.googleapis.com/ingress", "all")
         if url and door == "all":
-            yield App("Cloud Run", f"//run.googleapis.com/projects/{p.account}/services/{s['metadata']['name']}", s["metadata"]["name"], url.rstrip("/") + "/")
+            yield App("Cloud Run", f"//run.googleapis.com/projects/{p.account}/services/{s['metadata']['name']}", s["metadata"]["name"], url.rstrip("/") + "/", since=stamp(s["metadata"].get("creationTimestamp")))
 
 
 def app_engine(p) -> Iterator[App]:
@@ -192,8 +203,8 @@ def save(store, sid: int, target: dict, account: str, name: str, results: dict[s
                 db.execute("UPDATE applications SET scan_id=? WHERE target_id=? AND account=? AND region=? AND kind=?", (sid, tid, account, region, kind))
             for a in got[0] if got else ():
                 was = old.get((a.rid, a.url))
-                db.execute("INSERT OR REPLACE INTO applications(id, org_id, target_id, cloud, account, account_name, region, kind, rid, name, url, wide, note, names, first_seen, scan_id, web_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                           (was and was["id"], org, tid, target["kind"], account, name, region, a.kind, a.rid, a.name[:300], a.url, int(a.wide), a.note, json.dumps(a.names), was["first_seen"] if was else now, sid, was and was["web_id"]))
+                db.execute("INSERT OR REPLACE INTO applications(id, org_id, target_id, cloud, account, account_name, region, kind, rid, name, url, wide, note, names, first_seen, scan_id, web_id, since, since_note) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                           (was and was["id"], org, tid, target["kind"], account, name, region, a.kind, a.rid, a.name[:300], a.url, int(a.wide), a.note, json.dumps(a.names), was["first_seen"] if was else now, sid, was and was["web_id"], a.since, a.since_note))
         db.execute("DELETE FROM applications WHERE target_id=? AND account=? AND scan_id<>?", (tid, account, sid))
 
 
@@ -256,5 +267,5 @@ def rows(store, org: int, target: int | None = None, account: str = "") -> list[
     for column, value in (("target_id", target), ("account", account)):
         if value:
             where, args = f"{where} AND a.{column}=?", [*args, value]
-    return store.all(f"SELECT a.id, a.target_id, a.cloud, a.account, a.account_name, a.region, a.kind, a.rid, a.name, a.url, a.wide, a.note, t.id AS web_id FROM applications a LEFT JOIN targets t ON t.id=a.web_id AND t.org_id=a.org_id AND t.kind='web' WHERE {where} "
+    return store.all(f"SELECT a.id, a.target_id, a.cloud, a.account, a.account_name, a.region, a.kind, a.rid, a.name, a.url, a.wide, a.note, a.since, a.since_note, a.first_seen, t.id AS web_id FROM applications a LEFT JOIN targets t ON t.id=a.web_id AND t.org_id=a.org_id AND t.kind='web' WHERE {where} "
                      "ORDER BY a.account_name, a.name, a.url", *args)
