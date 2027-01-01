@@ -12,8 +12,8 @@ type Picture = { resource: Facts & { area: string; used_state?: "now" | "used" |
 
 // The picture is also saved as a file, so its looks are in the drawing and not in the style sheet.
 const W = 184, H = 50, GAP = 72, ROW = 16, PAD = 20, HEAD = 26;
-const HUE: Record<string, string> = { Network: "#6b7aa6", Access: "#8a5600", Entry: "#17764c", "Runs here": "#4450d6", Data: "#c2500f", "Also used": "#6b6f85" };
-const FONT = "'Schibsted Grotesk Variable', system-ui, sans-serif";
+const HUE: Record<string, string> = { Network: "#6b7aa6", Access: "#8a5600", Entry: "#35a7ab", "Runs here": "#0b6a74", Data: "#f26a21", "Also used": "#7d9196" };
+const FONT = "Poppins, system-ui, sans-serif";
 const cut = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 
 function Diagram({ d, label, file, to }: { d: Drawing; label: string; file: string; to: (rid: string) => string }) {
@@ -49,19 +49,19 @@ function Diagram({ d, label, file, to }: { d: Drawing; label: string; file: stri
     <div className="diagram" tabIndex={0} role="group" aria-label={label}>
       <svg ref={svg} xmlns="http://www.w3.org/2000/svg" width={width} height={height} viewBox={`0 0 ${width} ${height}`} fontFamily={FONT} style={{ width: "100%", maxWidth: width, minWidth: Math.round(width * 0.72), height: "auto" }}>
         <title>{label}</title>
-        <defs>{[["go", "#4450d6"], ["may", "#8a5600"]].map(([id, c]) => <marker key={id} id={`${file}-${id}`.replace(/[^\w-]/g, "")} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z" fill={c} /></marker>)}</defs>
+        <defs>{[["go", "#0b6a74"], ["may", "#b84306"]].map(([id, c]) => <marker key={id} id={`${file}-${id}`.replace(/[^\w-]/g, "")} viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4L0 8z" fill={c} /></marker>)}</defs>
         <rect width={width} height={height} fill="#fff" />
-        {d.columns.map((c, i) => c.title && <text key={c.title} x={PAD + i * (W + GAP)} y={PAD + 10} fontSize="12.5" fontWeight="600" fill="#596184">{c.title}</text>)}
-        {d.edges.filter((e) => at.has(e.a) && at.has(e.b)).sort((a, b) => a.flow - b.flow).map((e) => <path key={e.a + "|" + e.b} d={way(e)} fill="none" stroke={e.flow === 1 ? "#4450d6" : e.flow === 2 ? "#8a5600" : "#b9c0da"} strokeWidth={e.flow ? 1.6 : 1.2} strokeDasharray={e.flow === 2 ? "5 4" : undefined}
+        {d.columns.map((c, i) => c.title && <text key={c.title} x={PAD + i * (W + GAP)} y={PAD + 10} fontSize="12.5" fontWeight="600" fill="#4f6a72">{c.title}</text>)}
+        {d.edges.filter((e) => at.has(e.a) && at.has(e.b)).sort((a, b) => a.flow - b.flow).map((e) => <path key={e.a + "|" + e.b} d={way(e)} fill="none" stroke={e.flow === 1 ? "#0b6a74" : e.flow === 2 ? "#b84306" : "#b3ced1"} strokeWidth={e.flow ? 1.6 : 1.2} strokeDasharray={e.flow === 2 ? "5 4" : undefined}
           markerEnd={e.flow ? `url(#${`${file}-${e.flow === 1 ? "go" : "may"}`.replace(/[^\w-]/g, "")})` : undefined}><title>{`${at.get(e.a)!.box.name} ${e.what} ${at.get(e.b)!.box.name}`}</title></path>)}
         {[...at.values()].map(({ x, y, box: n }) => {
-          const inner = <><rect x={x} y={y} width={W} height={H} rx="7" fill={n.main ? "#e8eafd" : "#fff"} stroke={n.main ? "#4450d6" : "#b9c0da"} strokeWidth={n.main ? 2 : 1} /><rect x={x + 7} y={y + 9} width="4" height={H - 18} rx="2" fill={HUE[n.area] ?? HUE["Also used"]} />
-            <text x={x + 20} y={y + 21} fontSize="13.5" fontWeight="620" fill="#1c2250">{cut(n.name, 20)}</text><text x={x + 20} y={y + 38} fontSize="11.5" fill="#596184">{cut(n.kind, 26)}</text><title>{`${n.name}, ${n.kind}`}</title></>;
+          const inner = <><rect x={x} y={y} width={W} height={H} rx="7" fill={n.main ? "#e1f3f3" : "#fff"} stroke={n.main ? "#0b6a74" : "#b3ced1"} strokeWidth={n.main ? 2 : 1} /><rect x={x + 7} y={y + 9} width="4" height={H - 18} rx="2" fill={HUE[n.area] ?? HUE["Also used"]} />
+            <text x={x + 20} y={y + 21} fontSize="13.5" fontWeight="600" fill="#12343b">{cut(n.name, 20)}</text><text x={x + 20} y={y + 38} fontSize="11.5" fill="#4f6a72">{cut(n.kind, 26)}</text><title>{`${n.name}, ${n.kind}`}</title></>;
           return n.rid && !n.main ? <a key={n.key} href={to(n.rid)} onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); history.pushState(null, "", to(n.rid!)); window.dispatchEvent(new PopStateEvent("popstate")); window.scrollTo(0, 0); }}>{inner}</a> : <g key={n.key}>{inner}</g>;
         })}
       </svg>
     </div>
-    <div className="between"><p className="lines">{some(1) && <span><Mark c="#4450d6" />Requests or data go this way</span>}{some(2) && <span><Mark c="#8a5600" dash />May reach it, says a security group</span>}{some(0) && <span><Mark c="#b9c0da" />Belongs together</span>}</p><Button onClick={save}>Save the picture</Button></div></>;
+    <div className="between"><p className="lines">{some(1) && <span><Mark c="#0b6a74" />Requests or data go this way</span>}{some(2) && <span><Mark c="#b84306" dash />May reach it, says a security group</span>}{some(0) && <span><Mark c="#b3ced1" />Belongs together</span>}</p><Button onClick={save}>Save the picture</Button></div></>;
 }
 const Mark = ({ c, dash }: { c: string; dash?: boolean }) => <svg width="26" height="8" aria-hidden="true"><path d="M0 4H26" stroke={c} strokeWidth="2" strokeDasharray={dash ? "5 4" : undefined} /></svg>;
 

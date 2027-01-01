@@ -1,8 +1,6 @@
 # Connect Amazon Web Services
 Let this service read the settings of one AWS account, or of every account in your organisation.
 
-AWS is marked **Preview**: compare the first results with the AWS console.
-
 ## Which way to choose
 | Access | When |
 | --- | --- |

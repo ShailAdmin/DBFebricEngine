@@ -1,5 +1,3 @@
-import "@fontsource-variable/schibsted-grotesk";
-import "@fontsource-variable/spline-sans-mono";
 import { createContext, StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { day, get, outdated, type Kind, post } from "./api";
