@@ -31,6 +31,7 @@ log = logging.getLogger("scanfabric")
 STATIC = Path(__file__).parent / "static"
 COOKIE = "scanfabric"
 BUILD = (Path(__file__).parent / "BUILD").read_text().strip() if (Path(__file__).parent / "BUILD").is_file() else ""  # the installer writes it
+CONSOLE = re.search(r"assets/(index-[\w-]+\.js)", (STATIC / "index.html").read_text())  # a page that runs another one is from before an update
 Password = Field(min_length=10, max_length=200)
 Email = Field(min_length=5, max_length=200)
 
@@ -207,6 +208,7 @@ def create_app(store: Store | None = None, clock: bool = True) -> FastAPI:
             r.headers["Strict-Transport-Security"] = "max-age=31536000"
         if path.startswith("/internal"):
             r.headers["Cache-Control"] = "no-store"
+            r.headers["X-Console"] = CONSOLE[1] if CONSOLE else ""
         return r
 
     @app.exception_handler(Problem)

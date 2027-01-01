@@ -1,6 +1,14 @@
 export class ApiError extends Error {
   constructor(message: string, public status: number) { super(message); }
 }
+/** True once the server has a newer console than this page, which stays as it was loaded until the browser loads it again. */
+export let outdated = false;
+const mine = import.meta.env.PROD ? import.meta.url.split("/").pop() : "";
+function compare(theirs: string | null) {
+  if (outdated || !mine || !theirs || theirs === mine) return;
+  outdated = true;
+  window.dispatchEvent(new Event("outdated"));
+}
 export async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   let r: Response;
   try {
@@ -8,6 +16,7 @@ export async function call<T>(method: string, path: string, body?: unknown): Pro
   } catch {
     throw new ApiError("The server did not answer. Check that the app is still running.", 0);
   }
+  compare(r.headers.get("X-Console"));
   let data: any = null;
   try { data = JSON.parse(await r.text()); } catch { /* handled below */ }
   if (!r.ok) {

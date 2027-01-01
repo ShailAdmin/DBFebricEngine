@@ -2,6 +2,7 @@ import {
   createContext, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes,
   useCallback, useContext, useEffect, useId, useRef, useState,
 } from "react";
+import { outdated } from "./api";
 
 // ---- routing ---------------------------------------------------------------
 let guard: (() => boolean) | null = null;
@@ -11,6 +12,7 @@ export function setLeaveGuard(fn: (() => boolean) | null) {
 export function go(path: string, replace = false) {
   if (guard && !guard()) return;
   guard = null;
+  if (outdated) return replace ? location.replace(path) : location.assign(path);  // the new version comes with the next page
   history[replace ? "replaceState" : "pushState"](null, "", path);
   window.dispatchEvent(new PopStateEvent("popstate"));
   window.scrollTo(0, 0);
