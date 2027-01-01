@@ -86,11 +86,16 @@ server {
     add_header X-Content-Type-Options nosniff;
     add_header X-Frame-Options DENY;
     add_header Referrer-Policy strict-origin-when-cross-origin;
+    add_header Cache-Control no-cache;
     gzip on;
     gzip_types text/css application/javascript text/javascript image/svg+xml;
     location / { try_files \$uri \$uri/ =404; }
 }
 NGINX
+# Sites installed before this line existed get it too: browsers then ask for the newest page each time.
+elif ! grep -q "Cache-Control" "$CONF"; then
+  cp "$CONF" "$CONF.bak"
+  sed -i 's/^\( *\)add_header Referrer-Policy .*/&\n\1add_header Cache-Control no-cache;/' "$CONF"
 fi
 if ! nginx -t 2>/tmp/info-solution-nginx.log; then
   cat /tmp/info-solution-nginx.log >&2

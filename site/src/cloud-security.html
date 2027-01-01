@@ -80,15 +80,15 @@
   <table class="kinds">
     <thead><tr><th scope="col">Platform</th><th scope="col">Checks</th><th scope="col">What it looks at</th></tr></thead>
     <tbody>
-      <tr><th scope="row">Amazon Web Services <small>Preview</small></th><td>132</td><td>One account, or a whole organisation with one template, including accounts that join later: identities, storage, logging and alarms, networks, databases and servers</td></tr>
-      <tr><th scope="row">Microsoft Azure <small>Preview</small></th><td>34</td><td>One subscription, a management group or your whole directory: identities, storage, key vaults, networks and databases</td></tr>
-      <tr><th scope="row">Google Cloud <small>Preview</small></th><td>34</td><td>One project, or a whole organisation with its own settings: identities, buckets, BigQuery, networks and servers</td></tr>
+      <tr><th scope="row">Amazon Web Services</th><td>132</td><td>One account, or a whole organisation with one template, including accounts that join later: identities, storage, logging and alarms, networks, databases and servers</td></tr>
+      <tr><th scope="row">Microsoft Azure</th><td>34</td><td>One subscription, a management group or your whole directory: identities, storage, key vaults, networks and databases</td></tr>
+      <tr><th scope="row">Google Cloud</th><td>34</td><td>One project, or a whole organisation with its own settings: identities, buckets, BigQuery, networks and servers</td></tr>
       <tr><th scope="row">Linux servers</th><td>20</td><td>On your premises or in any cloud: missing security updates, sign-in, open ports, firewall and system settings</td></tr>
       <tr><th scope="row">Web applications</th><td>21</td><td>From outside, without signing in: encryption, headers and cookies, leaked files, cross-site scripting, SQL injection and old JavaScript libraries</td></tr>
     </tbody>
   </table>
-  <p class="key"><b>Applications in your cloud are found for you.</b> Each cloud scan lists applications there that can be reached over the web. Nothing is sent to them until somebody on your team presses Check. Each one you check counts as a web application in your plan. This list is a preview, like the cloud scans.</p>
-  <p class="key"><b>Preview</b> means that we have tested these scans against simulated accounts, not yet against a real one. Compare the first results with what you see in your cloud's own console. The script for servers was tested on Ubuntu. Windows servers are not supported.</p>
+  <p class="key"><b>Applications in your cloud are found for you.</b> Each cloud scan lists applications there that can be reached over the web. Nothing is sent to them until somebody on your team presses Check. Each one you check counts as a web application in your plan. This list is still a preview.</p>
+  <p class="key"><b>A preview</b> is a part that we have tested against simulated accounts only. Compare its first results with what you see in your cloud's own console. The script for servers was tested on Ubuntu. Windows servers are not supported.</p>
 </section>
 
 <section class="wrap band tint">
@@ -124,7 +124,7 @@
     <div><h3>What it costs</h3><p>You see whether a protection is free or whether your cloud charges for it, so you can begin with the free ones.</p></div>
     <div><h3>Cloud alerts in one place</h3><p>Each scan copies open findings of GuardDuty, Inspector, Macie, IAM Access Analyzer, Security Hub, Defender for Cloud and Security Command Center.</p></div>
   </div>
-  <p class="key">Cloud alerts are a copy from the last scan, not a live alarm, and they do not change your score. For each service and region, the 500 most serious ones are kept. You have to check yourself whether Security Command Center is on. This is a preview, like the cloud scans.</p>
+  <p class="key">Cloud alerts are a copy from the last scan, not a live alarm, and they do not change your score. For each service and region, the 500 most serious ones are kept. You have to check yourself whether Security Command Center is on. Cloud alerts are still a preview.</p>
 </section>
 
 <section class="wrap band access" id="costs">
@@ -142,7 +142,7 @@
 <section class="wrap band tint" id="inventory">
   <div class="lead">
     <h2>Know what you have, and whose it is</h2>
-    <p>Each cloud scan lists resources and their tags in your AWS, Azure and Google Cloud accounts. Like the scans themselves, this is a preview.</p>
+    <p>Each cloud scan lists resources and their tags in your AWS, Azure and Google Cloud accounts.</p>
   </div>
   <div class="facts">
     <div><h3>Your mandatory tags</h3><p>Choose the tags that every resource should have, such as owner or cost centre. You see how many resources miss each one.</p></div>
@@ -164,7 +164,7 @@
     <div><h3>Age and size</h3><p>See when a resource was created and how large storage is, where the cloud reports it.</p></div>
     <div><h3>Pictures to share</h3><p>Save a diagram or map as a picture for your documentation or an audit.</p></div>
   </div>
-  <p class="key">Connections come from the settings of your resources. We do not watch traffic, so a connection that only your application's code knows does not show. This is a preview, like the cloud scans.</p>
+  <p class="key">Connections come from the settings of your resources. We do not watch traffic, so a connection that only your application's code knows does not show. The diagrams are still a preview.</p>
 </section>
 
 <section class="apis" id="permission">

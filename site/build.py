@@ -8,6 +8,7 @@ Usage: python3 site/build.py [OPTIONS] [OUTPUT FOLDER]      (default: site/dist)
 --scan-port, --scan-signup    the same for Compliance and Security, which is a separate app
 """
 import argparse
+import hashlib
 import html
 import json
 import re
@@ -109,6 +110,20 @@ def plans(s, email, product, signup):
     return "".join(out)
 
 
+def stamp(out):
+    """Adds a code made from its content to the address of every file a page uses. A changed file then has a new
+    address, so a browser never shows a new page with the old stylesheet it still has."""
+    def stamped(m):
+        file = out / m[2]
+        if file.suffix == ".html" or not file.is_file():
+            return m[0]
+        return f"{m[1]}{m[2]}?v={hashlib.sha256(file.read_bytes()).hexdigest()[:10]}{m[3]}"
+    css = out / "site.css"  # first, because the pages need the code of the finished stylesheet
+    css.write_text(re.sub(r"(url\()([\w./-]+)(\))", stamped, css.read_text("utf-8")), "utf-8")
+    for page in out.glob("*.html"):
+        page.write_text(re.sub(r'((?:src|href)=")([\w./-]+)((?:#[\w-]+)?")', stamped, page.read_text("utf-8")), "utf-8")
+
+
 def main():
     args = argparse.ArgumentParser()
     args.add_argument("--app-port", type=int)
@@ -190,6 +205,7 @@ def main():
                              "title": esc(full), "description": esc(description), "body": body,
                              "path": "" if name == "index.html" else name})
         (out / name).write_text(page, "utf-8")
+    stamp(out)
     (out / "robots.txt").write_text("User-agent: *\nDisallow: /\n" if s["test"] else f"User-agent: *\nAllow: /\nSitemap: https://{s['domain']}/sitemap.xml\n")
     urls = "".join(f"<url><loc>https://{esc(s['domain'])}/{'' if n == 'index.html' else n}</loc></url>" for n in [p[0] for p in pages + guides] if n not in ("404.html", "signup.html", "cloud-security-signup.html"))
     (out / "sitemap.xml").write_text(f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>\n')
