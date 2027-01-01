@@ -80,9 +80,9 @@
   <table class="kinds">
     <thead><tr><th scope="col">Platform</th><th scope="col">Checks</th><th scope="col">What it looks at</th></tr></thead>
     <tbody>
-      <tr><th scope="row">Amazon Web Services <small>Preview</small></th><td>125</td><td>One account, or a whole organisation with one template, including accounts that join later: identities, storage, logging and alarms, networks, databases and servers</td></tr>
-      <tr><th scope="row">Microsoft Azure <small>Preview</small></th><td>29</td><td>One subscription, a management group or your whole directory: identities, storage, key vaults, networks and databases</td></tr>
-      <tr><th scope="row">Google Cloud <small>Preview</small></th><td>31</td><td>One project, or a whole organisation with its own settings: identities, buckets, BigQuery, networks and servers</td></tr>
+      <tr><th scope="row">Amazon Web Services <small>Preview</small></th><td>132</td><td>One account, or a whole organisation with one template, including accounts that join later: identities, storage, logging and alarms, networks, databases and servers</td></tr>
+      <tr><th scope="row">Microsoft Azure <small>Preview</small></th><td>34</td><td>One subscription, a management group or your whole directory: identities, storage, key vaults, networks and databases</td></tr>
+      <tr><th scope="row">Google Cloud <small>Preview</small></th><td>34</td><td>One project, or a whole organisation with its own settings: identities, buckets, BigQuery, networks and servers</td></tr>
       <tr><th scope="row">Linux servers</th><td>20</td><td>On your premises or in any cloud: missing security updates, sign-in, open ports, firewall and system settings</td></tr>
       <tr><th scope="row">Web applications</th><td>21</td><td>From outside, without signing in: encryption, headers and cookies, leaked files, cross-site scripting, SQL injection and old JavaScript libraries</td></tr>
     </tbody>
@@ -103,6 +103,28 @@
     <div><h3>Risks you accept</h3><p>If something is meant to be that way, accept it with a reason and an end date. It then stops counting as open.</p></div>
     <div><h3>Reports to share</h3><p>Download the findings as a spreadsheet, or print a report for management or an auditor.</p></div>
   </div>
+</section>
+
+<section class="wrap band access" id="standards">
+  <div class="lead">
+    <h2>See where you stand against security standards</h2>
+    <p>Each scan updates a score for ISO 27001, PCI DSS, NIST CSF, SOC 2 and HIPAA, and lists what to fix first for each one.</p>
+  </div>
+  <figure><img loading="lazy" src="img/security-standards.webp" width="1456" height="440" alt="Scores for ISO 27001, PCI DSS and NIST CSF, each with the number of parts that have no gaps."><figcaption>Three of the five standards, with made-up data.</figcaption></figure>
+  <p class="key"><b>These scores are not a certification.</b> They cover only what a scan can check, and which check belongs to which part of a standard is our own reading. Policies, training, suppliers and buildings are a large part of every standard, and a scan cannot see them. Only an auditor decides whether you meet a standard.</p>
+</section>
+
+<section class="wrap band access" id="setup">
+  <div class="lead">
+    <h2>Use the protection your clouds already offer</h2>
+    <p>AWS, Azure and Google Cloud have their own security services. See which ones are off, and what the others found.</p>
+  </div>
+  <div class="facts">
+    <div><h3>What is turned off</h3><p>See what is missing in each account and in the whole organisation, and how to turn it on. We turn nothing on by ourselves.</p></div>
+    <div><h3>What it costs</h3><p>You see whether a protection is free or whether your cloud charges for it, so you can begin with the free ones.</p></div>
+    <div><h3>Cloud alerts in one place</h3><p>Each scan copies open findings of GuardDuty, Inspector, Macie, IAM Access Analyzer, Security Hub, Defender for Cloud and Security Command Center.</p></div>
+  </div>
+  <p class="key">Cloud alerts are a copy from the last scan, not a live alarm, and they do not change your score. For each service and region, the 500 most serious ones are kept. You have to check yourself whether Security Command Center is on. This is a preview, like the cloud scans.</p>
 </section>
 
 <section class="wrap band access" id="costs">
@@ -178,7 +200,7 @@
 <section class="wrap band faq" id="questions">
   <h2>Questions people ask first</h2>
   <div>
-    <details><summary>Does a good score mean that we are certified?</summary><p>No. The score shows how many of our checks are fine. It can help you prepare for an audit, but it is not a certificate, an audit or a penetration test.</p></details>
+    <details><summary>Does a good score mean that we are certified?</summary><p>No. The scores, also those for standards such as ISO 27001, show how many of our checks are fine. They can help you prepare for an audit, but they are not a certificate, an audit or a penetration test.</p></details>
     <details><summary>Does it fix problems for us?</summary><p>Mostly it tells you what to do, and your team does it. On AWS, an admin can also run nine fixes from the console, such as encrypting new disks by default. None of them deletes or interrupts anything, and each can be turned back. The admin sees the exact change, and whether it can add to your AWS bill, before confirming it. This is a preview and off at first: we have to allow it, and you have to create a second role for it and turn it on for each account. Scans never use that role, and only read. Adding missing tags is the other change an admin can make, also on Azure and Google Cloud.</p></details>
     <details><summary>Can it check servers in our own office or data centre?</summary><p>Yes, if they run Linux and can reach our service over HTTPS. You run a script on each one.</p></details>
     <details><summary>Does it read our source code?</summary><p>No. It looks at web applications from outside and at the settings of servers and clouds.</p></details>
