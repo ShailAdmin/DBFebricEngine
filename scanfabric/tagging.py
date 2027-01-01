@@ -85,7 +85,10 @@ def last_used(r: dict) -> str:
     state, at, note = r["used_state"], r["used_at"], r["used_note"]
     day = f"{dt.datetime.fromtimestamp(at, dt.timezone.utc):%Y-%m-%d}" if at else ""
     first = "Not looked up yet" if state is None else {"now": "In use now", "used": day, "idle": "Not in use now", "never": f"No use found since {day}" if day else "No use found"}.get(state, "Not available")
-    return f"{first}. {note}" if note else first
+    out = f"{first}. {note}" if note else first
+    if r["act_at"]:
+        out += f". Last activity {dt.datetime.fromtimestamp(r['act_at'], dt.timezone.utc):%Y-%m-%d}"
+    return f"{out}. {r['act_note']}" if r["act_note"] else out
 
 
 def cell_in(sheet, text: str):

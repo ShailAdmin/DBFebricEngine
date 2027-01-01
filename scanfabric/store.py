@@ -103,7 +103,7 @@ class Store:
         self.lock = threading.RLock()
         self.db.executescript("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;" + SCHEMA)
         # Columns that came later. They are empty until the next scan.
-        for table, columns in (("resources", {"used_state": "TEXT", "used_at": "REAL", "used_note": "TEXT", "created": "REAL", "size": "REAL", "size_note": "TEXT"}), ("applications", {"since": "REAL", "since_note": "TEXT"})):
+        for table, columns in (("resources", {"used_state": "TEXT", "used_at": "REAL", "used_note": "TEXT", "created": "REAL", "size": "REAL", "size_note": "TEXT", "act_at": "REAL", "act_note": "TEXT"}), ("applications", {"since": "REAL", "since_note": "TEXT"})):
             there = {r["name"] for r in self.db.execute(f"PRAGMA table_info({table})")}
             for column, kind in columns.items():
                 if column not in there:

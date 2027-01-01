@@ -15,7 +15,7 @@ import requests
 from .providers import Failed, Place, Problem
 
 HOSTS = re.compile(r"^https://(login\.microsoftonline\.com|management\.azure\.com|graph\.microsoft\.com|([a-z]+\.)?googleapis\.com|oauth2\.googleapis\.com)/")
-POSTS = re.compile(r"(/oauth2/v2\.0/token|oauth2\.googleapis\.com/token|:getIamPolicy|:testIamPermissions)$")  # signing in, and reads that Google made a POST
+POSTS = re.compile(r"(/oauth2/v2\.0/token|oauth2\.googleapis\.com/token|:getIamPolicy|:testIamPermissions|logging\.googleapis\.com/v2/entries:list)$")  # signing in, and reads that Google made a POST
 
 NAME = r"[\w.()~%-]+"
 CHANGES = {  # the only calls that change something, with what they may send

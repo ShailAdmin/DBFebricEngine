@@ -7,8 +7,8 @@ type Box = { key: string; kind: string; name: string; rid: string | null; main: 
 type Line = { a: string; b: string; what: string; flow: 0 | 1 | 2 };
 type Drawing = { columns: { title: string; nodes: Box[] }[]; edges: Line[] };
 type Facts = { id?: number; rid: string | null; kind: string; name: string; region: string; created?: number | null; size?: number | null; size_note?: string | null };
-type Picture = { resource: Facts & { area: string; used_state?: "now" | "used" | "idle" | "never" | "" | null; used_at?: number | null; used_note?: string | null }; doors: { id: number; name: string; url: string; since: number | null; since_note: string | null; first_seen: number }[];
-  flow: Drawing | null; map: Drawing | null; n: number; connected: (Facts & { ties: { to: string; what: string; out: boolean }[]; n_ties: number })[]; errors: { kind: string; error: string; n: number }[] };
+type Picture = { resource: Facts & { area: string; used_state?: "now" | "used" | "idle" | "never" | "" | null; used_at?: number | null; used_note?: string | null; act_at?: number | null; act_note?: string | null }; doors: { id: number; name: string; url: string; since: number | null; since_note: string | null; first_seen: number }[];
+  flow: Drawing; shape: "way" | "around" | "alone"; map: Drawing | null; n: number; connected: (Facts & { ties: { to: string; what: string; out: boolean }[]; n_ties: number })[]; errors: { kind: string; error: string; n: number }[] };
 
 // The picture is also saved as a file, so its looks are in the drawing and not in the style sheet.
 const W = 184, H = 50, GAP = 72, ROW = 16, PAD = 20, HEAD = 26;
@@ -65,6 +65,12 @@ function Diagram({ d, label, file, to }: { d: Drawing; label: string; file: stri
 }
 const Mark = ({ c, dash }: { c: string; dash?: boolean }) => <svg width="26" height="8" aria-hidden="true"><path d="M0 4H26" stroke={c} strokeWidth="2" strokeDasharray={dash ? "5 4" : undefined} /></svg>;
 
+const SHAPE = {
+  way: "How requests and data go through it, from the left to the right.",
+  around: "No requests go through this kind of resource itself. This shows what belongs to it, and how requests and data go through that.",
+  alone: "Its settings name no other resource, so there is no way to draw. If this service was updated since the last scan, scan the account again.",
+};
+
 export function MapPage() {
   const [target] = useParam("target"), [account] = useParam("account"), [rid] = useParam("rid");
   const { data: d, error } = useData(() => get<Picture>(`/map?${new URLSearchParams({ target, account, rid })}`), [target, account, rid]);
@@ -77,11 +83,11 @@ export function MapPage() {
         {door && door.since_note !== "Created" && door.since && <div><dt>{door.since_note}</dt><dd>{utc(door.since)}</dd><small>{lasting(door.since)}</small></div>}
         {typeof r.size === "number" && <div><dt>{r.size_note}</dt><dd>{bytes(r.size)}</dd></div>}
         <div><dt>Connected resources</dt><dd>{num(d.n)}</dd></div></dl>
-        {r.used_state !== undefined && <LastUse r={{ used_state: r.used_state, used_at: r.used_at ?? null, used_note: r.used_note ?? null }} />}
+        {r.used_state !== undefined && <LastUse r={{ used_state: r.used_state, used_at: r.used_at ?? null, used_note: r.used_note ?? null, act_at: r.act_at ?? null, act_note: r.act_note ?? null }} />}
         {d.doors.map((x) => <p key={x.id}><a href={x.url} target="_blank" rel="noreferrer">{x.url}</a></p>)}
         {r.rid && <code className="rid">{r.rid}</code>}</section>
       {d.errors.length > 0 && <Notice tone="warn">Some connections in this account could not be read, so there may be more.{d.errors.map((e) => <div key={e.kind + e.error}>{e.kind}: {e.error}</div>)}</Notice>}
-      {d.flow && <section className="panel"><h2>Flow diagram</h2><p className="small">How requests and data go through it, from the left to the right.</p><Diagram d={d.flow} label={`Flow diagram of ${r.name}`} file={`flow-${r.name}`} to={to} /></section>}
+      <section className="panel"><h2>Flow diagram</h2><p className="small">{SHAPE[d.shape]}</p><Diagram d={d.flow} label={`Flow diagram of ${r.name}`} file={`flow-${r.name}`} to={to} /></section>
       {d.map && <section className="panel"><h2>Resource map</h2><p className="small">Everything that it is connected with, and what those belong to. Press a box to see its own map.</p><Diagram d={d.map} label={`Resource map of ${r.name}`} file={`map-${r.name}`} to={to} /></section>}
       <section className="panel"><h2>Connected resources</h2>{!d.connected.length ? <p className="none">No connection was found. If this service was updated since the last scan, scan the account again.</p> : <>
         <div className="scroll"><table className="list tight"><thead><tr><th>Resource</th><th>Connection</th><th>Created</th><th className="num">Size</th></tr></thead>

@@ -74,6 +74,12 @@ def layers(start: str, edges: list[dict], most: int = 7) -> dict[str, int]:
 
     walk(after, "b", 1)  # first what comes behind it, so that a circle does not turn the picture around
     walk(before, "a", -1)
+    maybe = [e["a"] for e in edges if e["flow"] == MAY and e["b"] == start and e["a"] not in at]
+    for a in maybe:  # who may reach it, and how requests come there
+        at[a] = -1
+    turn = maybe
+    while turn:
+        turn = [e["a"] for r in turn for e in before[r] if e["a"] not in at and at[r] > -most and not at.update({e["a"]: at[r] - 1})]
     # What may only be reached is the end of its way. Otherwise one rule would pull in everything.
     for r, n in [(r, n) for r, n in at.items() if n >= 0]:
         for e in after[r]:
@@ -82,12 +88,29 @@ def layers(start: str, edges: list[dict], most: int = 7) -> dict[str, int]:
     return at
 
 
+def around(rid: str, edges: list[dict]) -> tuple[dict[str, int], list[dict]]:
+    """For what no request goes through, such as a network or a key: the ways through those that belong to it."""
+    mine = [e for e in edges if e["flow"] == PLAIN and rid in (e["a"], e["b"])]
+    members = {e["b"] if e["a"] == rid else e["a"] for e in mine}
+    flows = [e for e in edges if e["flow"] != PLAIN]
+    near = members | {e["a"] for e in flows if e["b"] in members and e["flow"] == FLOW} | {e["b"] for e in flows if e["a"] in members}
+    way = [e for e in flows if e["a"] in near and e["b"] in near and (e["a"] in members or e["b"] in members)]
+    at, turn = {r: 1 for r in near}, 0
+    while turn < 7:  # each one stands to the right of what comes before it. A circle stops this after a few rounds
+        moved = [e for e in way if at[e["b"]] <= at[e["a"]] < 7]
+        for e in moved:
+            at[e["b"]] = at[e["a"]] + 1
+        turn = turn + 1 if moved else 7
+    used = sorted(set(at.values()))  # no empty columns
+    return {rid: 0, **{r: used.index(n) + 1 for r, n in at.items()}}, [*mine, *way]
+
+
 def picture(store, org: int, target: int, account: str, rid: str) -> dict | None:
     args = (org, target, account)
     edges = store.all("SELECT a, b, what, flow FROM resource_links WHERE org_id=? AND target_id=? AND account=?", *args)
     doors = store.all("SELECT id, rid, name, kind, url, wide, since, since_note, first_seen, region FROM applications WHERE org_id=? AND target_id=? AND account=? ORDER BY url", *args)
     known = {r["rid"]: r for r in store.all("SELECT rid, kind, name, region FROM link_ends WHERE org_id=? AND target_id=? AND account=?", *args)}
-    known |= {r["rid"]: r for r in store.all("SELECT id, rid, kind, name, region, created, size, size_note, used_state, used_at, used_note FROM resources WHERE org_id=? AND target_id=? AND account=?", *args)}
+    known |= {r["rid"]: r for r in store.all("SELECT id, rid, kind, name, region, created, size, size_note, used_state, used_at, used_note, act_at, act_note FROM resources WHERE org_id=? AND target_id=? AND account=?", *args)}
     for d in doors:
         known.setdefault(d["rid"], {k: d[k] for k in ("rid", "kind", "name", "region")})
     if rid not in known:
@@ -108,16 +131,18 @@ def picture(store, org: int, target: int, account: str, rid: str) -> dict | None
     at = layers(rid, edges)
     way = [e for e in edges if e["flow"] != PLAIN and e["a"] in at and e["b"] in at]
     open_ = {d["rid"] for d in doors if d["rid"] in at}
-    flow = None
-    if way or open_:
-        info = {r: about(r) for r in at} | {VISITORS: {"rid": None, "kind": "The internet", "name": "Visitors", "area": "Entry"}}
-        steps = defaultdict(list)
-        for r, n in at.items():
-            steps[n].append(r)
-        first = min(at.values())
-        if open_:
-            steps[first - 1].append(VISITORS)
-        flow = draw([("", steps[n]) for n in sorted(steps)], [*({"a": VISITORS, "b": r, "what": "send requests to", "flow": FLOW} for r in sorted(open_)), *way], info, rid)
+    shape = "way"
+    if not way and not open_:
+        at, way = around(rid, edges)
+        shape = "around" if way else "alone"
+    info = {r: about(r) for r in at} | {VISITORS: {"rid": None, "kind": "The internet", "name": "Visitors", "area": "Entry"}}
+    steps = defaultdict(list)
+    for r, n in at.items():
+        steps[n].append(r)
+    first = min(at.values())
+    if open_:
+        steps[first - 1].append(VISITORS)
+    flow = draw([("", steps[n]) for n in sorted(steps)], [*({"a": VISITORS, "b": r, "what": "send requests to", "flow": FLOW} for r in sorted(open_)), *way], info, rid)
 
     beside = defaultdict(list)
     for e in edges:
@@ -141,6 +166,6 @@ def picture(store, org: int, target: int, account: str, rid: str) -> dict | None
         ties[e["b"]].append({"to": info[e["a"]]["name"], "what": e["what"], "out": False})
     listed = sorted((r for r in here if r != rid), key=lambda r: (order.index(info[r]["area"]), info[r]["kind"], info[r]["name"].lower()))
     mine = [d for d in doors if d["rid"] == rid]
-    return {"resource": {**known[rid], "area": column(known[rid]["kind"])}, "doors": mine, "flow": flow, "map": places, "n": len(listed),
+    return {"resource": {**known[rid], "area": column(known[rid]["kind"])}, "doors": mine, "flow": flow, "shape": shape, "map": places, "n": len(listed),
             "connected": [{**{k: info[r].get(k) for k in ("id", "rid", "kind", "name", "region", "created", "size", "size_note")}, "ties": ties[r][:4], "n_ties": len(ties[r])} for r in listed[:MOST]],
             "errors": store.all("SELECT kind, error, count(*) AS n FROM link_errors WHERE org_id=? AND target_id=? AND account=? GROUP BY kind, error ORDER BY n DESC LIMIT 8", *args)}

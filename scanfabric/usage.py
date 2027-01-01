@@ -143,6 +143,12 @@ def aws(p, items: list, keys: dict) -> list:
         at = stamp(by("images", lambda: {i["ImageId"]: i for i in p.all("ec2", "describe_images", "Images", Owners=["self"])})[own(x)].get("LastLaunchedTime"))
         return Use("used", at, "Last time a server was started from it") if at else Use("never", None, "AWS has no record of a server started from it")
 
+    def snapshot(x) -> Use:
+        if own(x) in by("image copies", lambda: {b["Ebs"]["SnapshotId"]: 1 for i in p.all("ec2", "describe_images", "Images", Owners=["self"]) for b in i.get("BlockDeviceMappings") or [] if (b.get("Ebs") or {}).get("SnapshotId")}):
+            return Use("now", None, "An image is made of it")
+        at = max((stamp(v.get("CreateTime")) or 0 for v in p.all("ec2", "describe_volumes", "Volumes") if v.get("SnapshotId") == own(x)), default=0)
+        return Use("used", at, "Last time a disk was made from it, of the disks that still exist") if at else Use("")
+
     def address(x) -> Use:
         a = by("addresses", lambda: {a.get("AllocationId"): a for a in p.get("ec2", "describe_addresses").get("Addresses") or []})[own(x)]
         return either(a.get("AssociationId"), "Attached", "Not attached to anything")
@@ -154,7 +160,16 @@ def aws(p, items: list, keys: dict) -> list:
 
     def target(x) -> Use | None:
         t = by("targets", lambda: {t["TargetGroupArn"]: t for t in p.all("elbv2", "describe_target_groups", "TargetGroups")})[x.rid]
-        return None if t.get("LoadBalancerArns") else Use("idle", None, "Not used by any load balancer")
+        if not t.get("LoadBalancerArns"):
+            return Use("idle", None, "Not used by any load balancer")
+        lb = t["LoadBalancerArns"][0].split(":loadbalancer/", 1)[-1]
+        if not lb.startswith("app/"):
+            return None
+        return found(active_day(p, "AWS/ApplicationELB", "RequestCount", {"TargetGroup": x.rid.rsplit(":", 1)[-1], "LoadBalancer": lb}), CLOUDWATCH, "Last day with a request")
+
+    def kubernetes(x) -> Use:
+        status = p.get("eks", "describe_cluster", name=x.name)["cluster"].get("status")
+        return Use("now", None, "The cluster is running") if status in ("ACTIVE", "UPDATING") else Use("")
 
     def cluster(x) -> Use:
         got = p.get("ecs", "describe_clusters", clusters=[x.rid]).get("clusters") or [{}]
@@ -184,11 +199,11 @@ def aws(p, items: list, keys: dict) -> list:
         return None if c.get("InUse") is None else either(c["InUse"], "Used by another AWS service", "Not used by any AWS service")
     tail = lambda x: x.rid.rsplit(":", 1)[-1]  # noqa: E731
     return fill(items, {
-        "EC2 instance": free(lambda x: server(servers()[own(x)])), "EBS volume": volume, "EC2 image": free(image), "Elastic IP": free(address),
+        "EC2 instance": free(lambda x: server(servers()[own(x)])), "EBS volume": volume, "EC2 image": free(image), "EBS snapshot": free(snapshot), "EKS cluster": kubernetes, "Elastic IP": free(address),
         "Security group": free(lambda x: either(own(x) in cards()["Groups"], "Attached to a network interface", "Not attached to any network interface")),
         "Subnet": free(lambda x: either(own(x) in cards()["SubnetId"], "Something is connected to it", "Nothing is connected to it")),
         "VPC": free(lambda x: either(own(x) in cards()["VpcId"], "Something is connected to it", "Nothing is connected to it")),
-        "NAT gateway": metered(p, "AWS/NATGateway", "BytesOutToDestination", "NatGatewayId", "Last day with traffic"), "Load balancer": balancer, "Target group": free(target),
+        "NAT gateway": metered(p, "AWS/NATGateway", "BytesOutToDestination", "NatGatewayId", "Last day with traffic"), "Load balancer": balancer, "Target group": target,
         "RDS database": metered(p, "AWS/RDS", "DatabaseConnections", "DBInstanceIdentifier", "Last day with a connection", tail), "RDS cluster": metered(p, "AWS/RDS", "DatabaseConnections", "DBClusterIdentifier", "Last day with a connection", tail),
         "Lambda function": metered(p, "AWS/Lambda", "Invocations", "FunctionName", "Last day it ran", tail),
         "DynamoDB table": metered(p, "AWS/DynamoDB", "ConsumedReadCapacityUnits ConsumedWriteCapacityUnits", "TableName", "Last day it was read or written"),
@@ -287,15 +302,28 @@ def gcp(p, items: list) -> list:
         at = stamp(d.get("lastDetachTimestamp"))
         return Use("used", at, "Detached since then") if at else either(d.get("users"), "Attached", "Not attached to any server")
 
-    def sql(x) -> Use | None:
+    def sql(x) -> Use:
         s = by("sql", lambda: {s["name"]: s for s in p.list(f"https://sqladmin.googleapis.com/v1/projects/{p.account}/instances", "items")})[x.name]
-        return Use("idle", None, "Stopped") if (s.get("settings") or {}).get("activationPolicy") == "NEVER" else None
+        if (s.get("settings") or {}).get("activationPolicy") == "NEVER":
+            return Use("idle", None, "Stopped")
+        return found(by("connections", lambda: days('metric.type = "cloudsql.googleapis.com/database/network/connections"', "database_id")).get(f"{p.account}:{x.name}"), GOOGLE, "Last day with a connection")
+
+    def source(key: str):
+        """Snapshots and images: when a disk that still exists was made from it."""
+        def look(x) -> Use:
+            at = max((stamp(d.get("creationTimestamp")) or 0 for d in things("disks").values() if d.get(key) and path(d[key]) == path(x.rid)), default=0)
+            return Use("used", at, "Last time a disk was made from it, of the disks that still exist") if at else Use("")
+        return look
+
+    def kubernetes(x) -> Use:
+        c = by("clusters", lambda: {c["name"]: c for c in p.ask(f"https://container.googleapis.com/v1/projects/{p.account}/locations/-/clusters").get("clusters") or []}).get(x.name) or {}
+        return Use("now", None, "The cluster is running") if c.get("status") in ("RUNNING", "RECONCILING") else Use("")
     # Reading the settings of a bucket, as this service does, is no use of it. So only objects count.
     objects = 'metric.type = "storage.googleapis.com/api/request_count" AND metric.labels.method = one_of("ReadObject", "WriteObject")'
     messages = 'metric.type = "pubsub.googleapis.com/topic/send_request_count"'
     return fill(items, {
         "VM instance": free(lambda x: machine(things("instances")[path(x.rid)])), "Disk": free(disk),
-        "IP address": free(lambda x: either(things("addresses")[path(x.rid)].get("status") == "IN_USE", "In use", "Not attached to anything")), "SQL instance": free(sql),
+        "IP address": free(lambda x: either(things("addresses")[path(x.rid)].get("status") == "IN_USE", "In use", "Not attached to anything")), "SQL instance": free(sql), "Snapshot": free(source("sourceSnapshot")), "Image": free(source("sourceImage")), "Kubernetes cluster": free(kubernetes),
         "Bucket": free(lambda x: found(by("buckets", lambda: days(objects, "bucket_name")).get(x.name), GOOGLE, "Last day an object was read or written")),
         "Pub/Sub topic": free(lambda x: found(by("topics", lambda: days(messages, "topic_id")).get(x.name), GOOGLE, "Last day with a message")),
     }, p.account)
