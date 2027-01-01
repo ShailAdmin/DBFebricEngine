@@ -72,6 +72,11 @@ AZURE = [
     (r"Cache/redis", many("Microsoft.Cache/redis", ("c", dict(enableNonSslPort=True)))), (r"sites/shop/config/web", {"properties": {"minTlsVersion": "1.0", "ftpsState": "AllAllowed"}}), (r"Web/sites\?", many("Microsoft.Web/sites", ("shop", dict(httpsOnly=False)))),
     (r"managedClusters", many("Microsoft.ContainerService/managedClusters", ("k8s", dict(apiServerAccessProfile=None)))), (r"registries", many("Microsoft.ContainerRegistry/registries", ("reg", dict(adminUserEnabled=True)))),
     (r"Security/pricings", many("p", ("VirtualMachines", dict(pricingTier="Free")), ("Dns", dict(pricingTier="Free")))), (r"Insights/diagnosticSettings", {"value": []}), (r"activityLogAlerts", {"value": []}),
+    (r"securityContacts", many("c", ("default", dict(isEnabled=True, emails="", notificationsByRole={"state": "Off"})))), (r"policyAssignments", many("a", ("one", dict(policyDefinitionId="/providers/Microsoft.Authorization/policyDefinitions/x")))),
+    (r"networkWatchers/w/flowLogs", many("f", ("f", dict(enabled=True, targetResourceId=rid("Microsoft.Network/networkSecurityGroups", "closed"))))), (r"networkWatchers\?", many("Microsoft.Network/networkWatchers", ("w", dict()))),
+    (r"virtualNetworks\?", many("Microsoft.Network/virtualNetworks", ("half", dict(subnets=[{"id": "a", "properties": {"networkSecurityGroup": {"id": rid("Microsoft.Network/networkSecurityGroups", "closed")}}}, {"id": "b"}])), ("full", dict(subnets=[{"id": "a", "properties": {"networkSecurityGroup": {"id": rid("Microsoft.Network/networkSecurityGroups", "closed").upper()}}}])))),
+    (r"backupProtectedItems", many("i", ("i", dict(virtualMachineId=rid("Microsoft.Compute/virtualMachines", "kept"), protectionState="Protected")))), (r"RecoveryServices/vaults\?", many("Microsoft.RecoveryServices/vaults", ("rv", dict()))),
+    (r"Compute/virtualMachines\?", many("Microsoft.Compute/virtualMachines", ("kept", dict()), ("lost", dict()))),
 ]
 
 
@@ -88,6 +93,7 @@ def test_azure(tmp_path, monkeypatch):
     assert lab.errors(tid) == {("az-cosmos-network", "The app registration needs the Reader role on this subscription.")}
     assert {c.id for c in of("azure")} - set(found) == {"az-cosmos-network"}
     assert found["az-storage-public"] == {"open"} and found["az-custom-owner"] == {"God"} and found["az-nsg-admin"] == {"open"} == found["az-nsg-risky"]
+    assert found["az-flow-logs"] == {"half"} and found["az-vm-backup"] == {"lost"} and found["az-vault-logs"] == {"v"} and {"az-security-contact", "az-policies"} <= set(found)
     assert all(m == "GET" or "token" in u for m, u in cloud.calls)
 
 
@@ -107,7 +113,9 @@ GCP = [
     (r"aggregated/instances", {"items": {"zones/a": {"instances": [{"name": "vm", "selfLink": f"{C}/vm", "status": "RUNNING", "networkInterfaces": [{"accessConfigs": [{}]}], "serviceAccounts": [{"email": "42-compute@developer.gserviceaccount.com", "scopes": ["https://www.googleapis.com/auth/cloud-platform"]}]}]}}}),
     (r"compute/v1/projects/(shop|data)-prod$", {"commonInstanceMetadata": {}}), (r"/clusters", {"clusters": [{"name": "k", "selfLink": "k"}]}),
     (r"sqladmin", {"items": [{"name": "db", "selfLink": "db", "instanceType": "CLOUD_SQL_INSTANCE", "settings": {"ipConfiguration": {"authorizedNetworks": [{"value": "0.0.0.0/0"}]}, "backupConfiguration": {"enabled": False}}}]}),
-    (r"/sinks", {"sinks": [{"name": "_Default"}]}),
+    (r"/sinks", {"sinks": [{"name": "_Default"}]}), (r"serviceusage", {"services": [{"name": "projects/42/services/artifactregistry.googleapis.com", "config": {"name": "artifactregistry.googleapis.com"}}]}),
+    (r"aggregated/backendServices", {"items": {"global": {"backendServices": [{"name": "web", "selfLink": f"{C}/web", "loadBalancingScheme": "EXTERNAL_MANAGED", "protocol": "HTTPS"}, {"name": "safe", "selfLink": f"{C}/safe", "loadBalancingScheme": "EXTERNAL", "protocol": "HTTP", "securityPolicy": "x"}, {"name": "inside", "selfLink": f"{C}/inside", "loadBalancingScheme": "INTERNAL_MANAGED", "protocol": "HTTP"}]}}}),
+    (r"aggregated/disks", {"items": {"zones/a": {"disks": [{"name": "d1", "selfLink": f"{C}/d1", "users": ["vm"]}, {"name": "d2", "selfLink": f"{C}/d2", "users": ["vm"], "resourcePolicies": [f"{C}/regions/a/resourcePolicies/daily"]}, {"name": "d3", "selfLink": f"{C}/d3"}]}}}),
 ]
 
 
@@ -124,6 +132,7 @@ def test_google(tmp_path, monkeypatch):
     found = lab.found(tid)
     assert not lab.errors(tid)
     assert {c.id for c in of("gcp") if c.scope == "account"} == set(found)
+    assert found["gcp-armor"] == {"web"} and found["gcp-disk-backup"] == {"d1"}
     assert found["gcp-bucket-public"] == {"open"} and found["gcp-basic-roles"] == {"app@shop-prod.iam.gserviceaccount.com"}
     # what gets fixed is closed, and an unused service is not a finding
     cloud.routes = [(r"sqladmin", ({"error": {"message": "x", "details": [{"reason": "SERVICE_DISABLED", "metadata": {"service": "sqladmin.googleapis.com", "consumer": "projects/42"}}]}}, 403)), (r"/b/open/iam", {})] + GCP

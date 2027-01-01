@@ -94,7 +94,7 @@ def test_servers_and_findings(desk):
     assert desk.report(org, sshd="permitrootlogin no", uid0="root").text.startswith("Thanks")
     assert ann.get("/internal/checks/srv-ssh-root").json()["counts"] == {"open": 0, "accepted": 0, "fixed": 1}
     tid = p["platforms"][0]["id"]
-    assert len(ann.get(f"/internal/overview?target={tid}").json()["history"]) == 2
+    assert len(ann.get(f"/internal/overview?target={tid}").json()["trend"]["days"]) >= 1
     assert ann.delete(f"/internal/platforms/{tid}").status_code == 200
     assert not desk.store.one("SELECT id FROM findings WHERE org_id=?", org) and not desk.store.one("SELECT 1 AS x FROM results WHERE org_id=?", org)
 

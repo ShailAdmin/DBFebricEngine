@@ -91,6 +91,7 @@ export function Toasts({ children }: { children: ReactNode }) {
 
 // ---- pieces ----------------------------------------------------------------
 const PATHS: Record<string, string> = {
+  bell: "M4 11V7a4 4 0 0 1 8 0v4l1 1.500H3zM6.800 14h2.400", flag: "M4 14V2.500h8.500l-2 3 2 3H4",
   shield: "M8 2l5 2v4c0 3-2 5-5 6-3-1-5-3-5-6V4z", list: "M5.500 4h8M5.500 8h8M5.500 12h8M2.500 4h.1M2.500 8h.1M2.500 12h.1", cloud: "M4.500 12.500a2.800 2.800 0 0 1-.3-5.600 4 4 0 0 1 7.700-.6 3.100 3.100 0 0 1-.4 6.200z",
   close: "M4 4l8 8M12 4l-8 8", plus: "M8 3v10M3 8h10", trash: "M3 4.500h10M6.500 4.500V3h3v1.500M4.500 4.500l.6 8.500h5.800l.6-8.500", play: "M5 3.500v9l7-4.500z",
   stop: "M4.500 4.500h7v7h-7z", copy: "M5.500 5.500V3h7.500v7.500h-2.500M3 5.500h7.500V13H3z", check: "M3 8.500l3.200 3L13 4.500", edit: "M3 13l.7-3L10.500 3.200l2.300 2.300L6 12.300z",
@@ -161,11 +162,13 @@ export function Empty({ title, children, action }: { title: string; children: Re
 export function Loading({ what = "Loading" }: { what?: string }) {
   return <p className="loading"><span className="spin" />{what}…</p>;
 }
+const HELP: Record<string, string> = { "": "overview", findings: "findings", platforms: "scans", alerts: "cloud-alerts", standards: "standards", protection: "security-setup", applications: "inventory-and-applications", map: "inventory-and-applications", inventory: "inventory-and-applications", savings: "cost-optimisation", fixes: "fixes", scans: "scans", users: "users-and-plan", audit: "users-and-plan", plan: "users-and-plan", customers: "customers", service: "https-and-email" };
 export function Page({ title, sub, actions, children }: { title: ReactNode; sub?: ReactNode; actions?: ReactNode; children: ReactNode }) {
+  const help = HELP[location.pathname.split("/")[1]];
   return (
     <>
       <header className="pagehead">
-        <div><h1>{title}</h1>{sub && <p>{sub}</p>}</div>
+        <div><h1>{title}</h1>{sub && <p>{sub}</p>}{help && <p><Link to={`/docs/${help}`} className="how">How this page works</Link></p>}</div>
         {actions && <div className="actions">{actions}</div>}
       </header>
       {children}

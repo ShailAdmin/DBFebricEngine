@@ -13,7 +13,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from zoneinfo import ZoneInfo
 
-from . import apps, inventory, plans, providers, relations, savings
+from . import alerts, apps, inventory, plans, providers, relations, savings
 from .checks import ALL, SEVERITIES, WEIGHT, of
 from .providers import LIMIT, Failed, Place, Problem
 from .store import Store
@@ -182,7 +182,7 @@ class Engine:
             try:
                 found = examine(place, target["kind"]), savings.examine(place, target["kind"])
                 there = inventory.examine(place, target["kind"])
-                return place, *found, there, apps.examine(place, target["kind"]), relations.examine(place, target["kind"], there)
+                return place, *found, there, apps.examine(place, target["kind"]), relations.examine(place, target["kind"], there), alerts.examine(place, target["kind"])
             finally:
                 if place is not places[0]:
                     place.close()
@@ -196,8 +196,9 @@ class Engine:
         self.save(sid, target, account, name, {p.region: got for p, got, *_ in results})
         savings.save(self.store, sid, target, account, name, {p.region: got for p, _, got, *_ in results})
         inventory.save(self.store, sid, target, account, name, {p.region: got for p, _, _, got, *_ in results})
-        apps.save(self.store, sid, target, account, name, {p.region: got for p, *_, got, _ in results})
-        relations.save(self.store, target, account, {p.region: got for p, *_, got in results})
+        apps.save(self.store, sid, target, account, name, {p.region: got for p, *_, got, _, _ in results})
+        relations.save(self.store, target, account, {p.region: got for p, *_, got, _ in results})
+        alerts.save(self.store, sid, target, account, name, {p.region: got for p, *_, got in results})
         looked = [r for _, got, *_ in results for r in got.values()]
         if not any(fine or wrong for fine, wrong, _ in looked):  # otherwise nothing found would look like nothing wrong
             errors = Counter(error for _, _, error in looked if error)
@@ -237,7 +238,7 @@ class Engine:
         for r in self.store.all("SELECT DISTINCT account FROM results WHERE target_id=?", target["id"]):
             if r["account"] not in accounts:
                 self.store.run("DELETE FROM results WHERE target_id=? AND account=?", target["id"], r["account"])
-                for table in ("findings", "savings", "saving_errors", "resources", "resource_errors", "applications", "application_errors", "resource_links", "link_ends", "link_errors", "fixing"):
+                for table in ("findings", "savings", "saving_errors", "resources", "resource_errors", "applications", "application_errors", "resource_links", "link_ends", "link_errors", "alerts", "alert_sources", "fixing"):
                     self.store.run(f"DELETE FROM {table} WHERE target_id=? AND account=?", target["id"], r["account"])
 
     def finish(self, sid: int) -> None:
