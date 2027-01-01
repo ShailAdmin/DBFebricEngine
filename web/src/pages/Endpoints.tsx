@@ -108,7 +108,8 @@ function Editor({ conns, saved }: { conns: Connection[]; saved: EndpointFull | n
       }
     } else {
       const bare = (spec.sql ?? "").replace(/'(?:[^']|'')*'|--[^\n]*|\/\*[\s\S]*?\*\//g, " ");
-      for (const m of bare.matchAll(/(?<![:\w]):([A-Za-z_]\w*)/g)) if (!found.has(m[1])) found.set(m[1], {});
+      // No lookbehind here: Safari before 16.4 can't read one, and then the whole app stays blank.
+      for (const m of bare.matchAll(/(^|[^:\w]):([A-Za-z_]\w*)/g)) if (!found.has(m[2])) found.set(m[2], {});
     }
     return [...found].map(([n, d]) => ({ name: n, type: "text", ...d, ...spec.params.find((p) => p.name === n), ...(inPath.includes(n) ? { required: true } : {}) }));
   }, [path, spec, action, cols.data]);
