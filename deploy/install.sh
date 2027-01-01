@@ -82,6 +82,7 @@ DBFABRIC_ALLOW_NETWORKS=${DBFABRIC_ALLOW_NETWORKS:-}
 CONF
 fi
 . "$CONF"
+bash "$SRC/deploy/link.sh" "$PY" "$NAME"
 
 if [ -d /run/systemd/system ]; then
   install -m 644 "$SRC/deploy/$NAME.service" "/etc/systemd/system/$NAME.service"

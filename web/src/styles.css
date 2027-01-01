@@ -344,3 +344,5 @@ dialog .panel.narrow { border: 0; padding: 0; max-width: none; }
 .doc footer button { border: 0; background: none; padding: 6px 0; text-align: left; font-weight: 600; color: var(--target-ink); cursor: pointer; } .doc footer button:hover { text-decoration: underline; } .doc footer .next { text-align: right; } .doc footer button span { display: block; font-weight: 400; font-size: .87rem; color: var(--soft); }
 @media (max-width: 900px) { .guide .tables nav { max-height: 240px; } }
 .doc .snippet .btn { color: #e9ecfb; flex: none; min-height: 30px; } .doc .snippet .btn:hover:not(:disabled) { background: #ffffff1f; color: #fff; }
+.choices label:has(:disabled) { cursor: default; background: var(--cloth); } .choices label:has(:disabled) strong { color: var(--soft); }
+.signin .opened { display: grid; gap: 10px; padding-top: 16px; border-top: 1px solid var(--line); } .signin .opened .btn { justify-self: start; }

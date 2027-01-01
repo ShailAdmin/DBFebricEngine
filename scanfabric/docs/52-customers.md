@@ -16,6 +16,11 @@ Add customers, set plans, and decide what they can do.
 
 Customers are kept apart. You see who they are and how much they use, but not what was found.
 
+## Sign-up together with DB Fabric
+If the hosted service of DB Fabric runs on the same server, people who sign up choose **Compliance and Security**, **DB Fabric** or **both**. The choice shows on the sign-up page of each app. It follows your setting here: closed means that this product cannot be chosen, and with approval you approve the customer here too.
+
+An email address that DB Fabric confirmed is not confirmed a second time. If it was not confirmed there, the customer waits for your approval.
+
 ## What customers can do
 | Setting | What it does |
 | --- | --- |

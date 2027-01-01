@@ -39,6 +39,17 @@ This opens port 8090, and anybody who can reach it can sign up without confirmin
 
 Sign-up and forgotten passwords need the mail account.
 
+## Sign-up together with Compliance and Security
+
+With both apps on one server, the sign-up page asks what the customer wants to use: **DB Fabric**, **Compliance and Security** or **both**. The installers link the two apps by themselves. Each app keeps its own customers, plans and settings.
+
+- A product can be chosen only while its own service settings take sign-ups. Otherwise it says that sign-up is not open yet.
+- **With your approval** counts for each app on its own, so approve a customer who chose both in both.
+- If you turned off confirming email addresses here, a new customer always waits for your approval in Compliance and Security.
+- The password is the same at first. After that, each app has its own.
+
+The link is in `/etc/info-solution-link.env`. Run both installers again after you change a port or an address.
+
 ## Operators
 
 Under **Operators**, add the people in your company who run the service. Each gets a temporary password. Every operator can do everything here. Delete an operator who leaves on the same day.

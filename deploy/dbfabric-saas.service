@@ -8,6 +8,7 @@ User=dbfabric-saas
 Group=dbfabric-saas
 WorkingDirectory=/opt/dbfabric
 EnvironmentFile=/etc/dbfabric-saas.env
+EnvironmentFile=-/etc/info-solution-link.env
 ExecStartPre=+/opt/dbfabric/firewall.sh
 ExecStart=/opt/dbfabric/venv/bin/python -m dbfabric serve
 Restart=on-failure
