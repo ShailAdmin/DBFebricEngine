@@ -41,7 +41,7 @@ def tokens(config: dict, secrets: dict) -> Tokens:
 
 
 class AzurePlace(RestPlace):
-    def scope(self, url: str) -> str:
+    def scope(self, url: str, change: bool = False) -> str:
         return ("https://graph.microsoft.com" if url.startswith(GRAPH) else ARM) + "/.default"
 
     def wrong(self, r) -> Failed:

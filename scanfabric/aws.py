@@ -2,7 +2,7 @@
 
 Nothing here can change an account: every call is checked against READS before it leaves this server, and roles are
 used with a session policy that allows less than the role itself may. The one exception is changing_session, for the
-fixes in fixes.py, which use a role of their own."""
+fixes in fixes.py and the tags in tagging.py, which use a role of their own."""
 
 from __future__ import annotations
 

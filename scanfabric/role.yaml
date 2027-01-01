@@ -15,7 +15,7 @@ Parameters:
     Type: String
     Default: "No"
     AllowedValues: ["No", "Yes"]
-    Description: No keeps everything read-only. Yes adds a second role, ScanFabricFix, with which admins of Compliance and Security can run the fixes they confirm there. You can change this later by updating the stack.
+    Description: No keeps everything read-only. Yes adds a second role, ScanFabricFix, with which admins of Compliance and Security can run the fixes they confirm there, and add tags. You can change this later by updating the stack.
 Conditions:
   Fixes: !Equals [!Ref AllowFixes, "Yes"]
 Resources:

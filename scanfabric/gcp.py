@@ -52,8 +52,8 @@ def tokens(secrets: dict) -> Tokens:
 class GcpPlace(RestPlace):
     number = ""  # Google names projects by number in some errors
 
-    def scope(self, url: str) -> str:
-        return SCOPE
+    def scope(self, url: str, change: bool = False) -> str:
+        return SCOPE.removesuffix(".read-only") if change else SCOPE
 
     def wrong(self, r) -> Failed:
         try:
