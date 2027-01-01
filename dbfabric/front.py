@@ -21,7 +21,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
-from . import COMPANY, __version__, notify, security
+from . import COMPANY, __version__, guide, notify, security
 from .cloud import DAY, LIMITS, SLUG, WEB, Cloud, in_gb, this_month, tidy_limits
 
 log = logging.getLogger("dbfabric.cloud")
@@ -387,6 +387,17 @@ def create_front(cloud: Cloud) -> FastAPI:
         if o["until"] is None or time.time() < o["until"]:
             return "trial" if o["trial"] else "active"
         return "late" if time.time() < o["until"] + cloud.settings()["grace_days"] * DAY else "stopped"
+
+    @app.get("/platform/guide")
+    def read_guide(_: dict = Depends(operator)):
+        """What operators need comes first, then what their customers read."""
+        return sorted(guide.topics(), key=lambda t: not t["operator"])
+
+    @app.get("/platform/guide/img/{name}")
+    def guide_picture(name: str, _: dict = Depends(operator)):
+        if not (file := guide.picture(name)):
+            raise HTTPException(404, "There is no such picture.")
+        return FileResponse(file)
 
     @app.get("/platform/orgs")
     def orgs(_: dict = Depends(operator)):

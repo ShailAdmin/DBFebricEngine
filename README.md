@@ -7,6 +7,8 @@ A self-hosted web app for a Linux VM that does two things:
 1. **Migrations.** Copy data between databases, including between different engines. You choose the tables, the columns, the target names and types, and which rows. Run it once, on a schedule, or as a live sync that keeps the target within seconds of the source.
 2. **API endpoints.** Define a URL such as `GET /api/customers/{id}`. When an application calls it, the app reads the chosen database and answers with the JSON payload you designed. Endpoints can also add, update and delete records.
 
+The app has a **Documentation** section that explains how to set up, use and look after each part. Its text is in [dbfabric/docs](dbfabric/docs), and the website shows the same files.
+
 ## Databases
 
 | Where | Supported |
