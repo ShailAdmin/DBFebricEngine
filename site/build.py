@@ -21,7 +21,9 @@ import docs
 HERE = Path(__file__).resolve().parent
 SRC = HERE / "src"
 PAGES = {
-    "index.html": ("DB Fabric: move data between databases and serve it as an API",
+    "index.html": ("Info Solution Pvt Ltd: software that moves your data and checks your security",
+                   "DB Fabric moves data between databases and serves it as APIs. Compliance and Security finds weak spots in clouds, servers and web applications."),
+    "db-fabric.html": ("DB Fabric: move data between databases and serve it as an API",
                    "Choose tables and columns, copy them between database engines once, on a schedule or live, and serve the same data through APIs you define."),
     "cloud-security.html": ("Compliance and Security: find and fix weak spots in clouds, servers and web applications",
                             "Check cloud accounts, Linux servers and web applications for security problems, and get the steps to fix each one."),
@@ -42,9 +44,11 @@ ENGINES = [
     ("Google Cloud", [], ["Cloud SQL for PostgreSQL", "Cloud SQL for MySQL", "Cloud SQL for SQL Server", "AlloyDB", "Memorystore"], ["BigQuery"]),
     ("Other cloud services", [], ["MongoDB Atlas", "Oracle Autonomous Database", "ClickHouse Cloud", "Elastic Cloud", "Supabase", "Neon"], ["Snowflake", "PlanetScale"]),
 ]
-SCANNER = {"cloud-security.html", "cloud-security-signup.html"}  # pages about the second product
-NAV = [("index.html#copy", "Copy data"), ("index.html#apis", "APIs"), ("index.html#databases", "Databases"), ("index.html#pricing", "Pricing"), ("index.html#company", "Company")]
-SCAN_NAV = [("cloud-security.html#checks", "What it checks"), ("cloud-security.html#permission", "Permission"), ("cloud-security.html#pricing", "Pricing"), ("index.html#company", "Company")]
+ABOUT = {"db-fabric.html": "fabric", "signup.html": "fabric", "cloud-security.html": "security", "cloud-security-signup.html": "security"}  # pages about one product
+PARTS = {  # the second row of links, on the pages about one product
+    "fabric": ("DB Fabric", "db-fabric.html", [("copy", "Copy data"), ("apis", "APIs"), ("databases", "Databases"), ("access", "Access"), ("pricing", "Pricing"), ("questions", "Questions")]),
+    "security": ("Compliance and Security", "cloud-security.html", [("checks", "What it checks"), ("standards", "Standards"), ("costs", "Costs"), ("permission", "Permission"), ("pricing", "Pricing"), ("questions", "Questions")]),
+}
 esc = html.escape
 
 
@@ -76,6 +80,12 @@ def engines():
         rows = "".join(f'<li class="{c}">{esc(n)}{f"<small>{label}</small>" if label else ""}</li>' for n, c, label in items)
         out.append(f'<section class="where"><h3>{esc(where)}</h3><ul>{rows}</ul></section>')
     return "".join(out)
+
+
+def from_price(s):
+    """The cheapest plan that costs something, for the home page."""
+    paid = min((p for p in s["plans"] if p["inr"] and p["inr"][0]), key=lambda p: p["inr"][0])
+    return f'Free plan, or from <b>{money("inr", paid["inr"][0])}</b> or {money("usd", paid["usd"][0])} a month'
 
 
 def plans(s, email, product, signup):
@@ -135,6 +145,7 @@ def main():
         "phone_link": re.sub(r"[^+\d]", "", s["phone"]),
         "address_line": esc(", ".join(s["address"])), "address_block": "<br>".join(map(esc, s["address"])),
         "engines": engines(), "plans": plans(s, s["email"], "DB Fabric", signup), "signup_free": signup("free"),
+        "from_price": from_price(s), "scan_from_price": from_price(scan),
         "scan_url": esc(scan["app_url"]), "scan_plans": plans(scan, s["email"], "Compliance and Security", scan_signup), "scan_signup_free": scan_signup("free"),
         "app_port": on_port("app", s["app_url"], args.app_port) + on_port("scan", scan["app_url"], args.scan_port),
         "test_note": '<p class="test"><b>Test version.</b> The contact details, company number, prices and policies are not final.</p>' if s["test"] else "",
@@ -150,20 +161,28 @@ def main():
         return re.sub(r"\{\{(\w+)\}\}", one, text)
 
     guides, pictures = docs.pages()
+    written = {product for *_, product in guides}
+    for product in PARTS:
+        values[f"{product}_docs"] = f'<a href="docs.html#{product}">Documentation</a>' if product in written else ""
     for product, folder in pictures:
         shutil.copytree(folder, out / "img" / f"docs-{product}")
     pages = [(name, title, description, fill((SRC / name).read_text("utf-8"), {}), "") for name, (title, description) in PAGES.items()]
     for name, title, description, body, product in pages + guides:
         full = title if ":" in title else f"{title} | {s['company']}"
-        mine = name in SCANNER or product == "security"
-        menu = list(SCAN_NAV if mine else NAV)
-        if guides:
-            menu.insert(-1, (f"docs.html#{product or 'security'}" if mine else "docs.html", "Documentation"))
-        nav = "\n    ".join(f'<a href="{link.removeprefix(name)}">{label}</a>' for link, label in menu)
-        page = fill(layout, {"nav": nav, "signin": values["scan_url" if mine else "app_url"], "signup": scan_signup() if mine else signup(),
-                             "on_fabric": ' aria-current="true"' if name in ("index.html", "signup.html") or product == "fabric" else "", "on_scanner": ' aria-current="true"' if mine else "",
+        product = product or ABOUT.get(name, "")
+        menu = ([("docs.html", "Documentation")] if guides else []) + [("index.html#company", "Company")]
+        nav = "\n    ".join(f'<a href="{link.removeprefix(name) or name}">{label}</a>' for link, label in menu)
+        subnav = ""
+        if product:
+            label, home, parts = PARTS[product]
+            links = [(f"{home}#{part}", text) for part, text in parts] + ([(f"docs.html#{product}", "Documentation")] if product in written else [])
+            subnav = (f'<nav class="parts" aria-label="{label}"><a href="{home}"><b>{label}</b></a>'
+                      + "".join(f'<a href="{link.removeprefix(name)}">{text}</a>' for link, text in links) + "</nav>")
+        create = {"fabric": signup(), "security": scan_signup()}.get(product, "index.html#products".removeprefix(name))
+        page = fill(layout, {"nav": nav, "subnav": subnav, "signup": create,
+                             "on_fabric": ' aria-current="true"' if product == "fabric" else "", "on_scanner": ' aria-current="true"' if product == "security" else "",
                              "title": esc(full), "description": esc(description), "body": body,
-                             "path": "" if name == "index.html" else name, "home": "" if name == "index.html" else "index.html"})
+                             "path": "" if name == "index.html" else name})
         (out / name).write_text(page, "utf-8")
     (out / "robots.txt").write_text("User-agent: *\nDisallow: /\n" if s["test"] else f"User-agent: *\nAllow: /\nSitemap: https://{s['domain']}/sitemap.xml\n")
     urls = "".join(f"<url><loc>https://{esc(s['domain'])}/{'' if n == 'index.html' else n}</loc></url>" for n in [p[0] for p in pages + guides] if n not in ("404.html", "signup.html", "cloud-security-signup.html"))

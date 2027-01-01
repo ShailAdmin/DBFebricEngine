@@ -19,19 +19,23 @@
 <body>
 <a class="skip" href="#main">Skip to the content</a>
 {{test_note}}
-<nav class="products" aria-label="Products">
-  <a href="index.html"{{on_fabric}}><b>DB Fabric</b> <span>Move data and serve it as APIs</span></a>
-  <a href="cloud-security.html"{{on_scanner}}><b>Compliance and Security</b> <span>Find and fix security problems</span></a>
-</nav>
 <header class="top">
-  <a class="logo" href="{{home}}#main"><img src="img/logo.svg" alt="{{company}}, home" width="160" height="32"></a>
+  <a class="logo" href="index.html"><img src="img/logo.svg" alt="{{company}}, home" width="160" height="32"></a>
   <button class="menu" type="button" aria-expanded="false" aria-controls="nav">Menu</button>
   <nav id="nav" aria-label="Main">
+    <details class="drop"><summary>Products</summary><div>
+      <a href="db-fabric.html"{{on_fabric}}><b>DB Fabric</b><span>Move data and serve it as APIs</span></a>
+      <a href="cloud-security.html"{{on_scanner}}><b>Compliance and Security</b><span>Find and fix security problems</span></a>
+    </div></details>
     {{nav}}
-    <a class="signin" href="{{signin}}">Sign in</a>
+    <details class="drop signin"><summary>Sign in</summary><div>
+      <a href="{{app_url}}"><b>DB Fabric</b></a>
+      <a href="{{scan_url}}"><b>Compliance and Security</b></a>
+    </div></details>
     <a class="btn main" href="{{signup}}">Create an account</a>
   </nav>
 </header>
+{{subnav}}
 <main id="main">
 {{body}}
 </main>
@@ -44,6 +48,8 @@
       <p><b>Company number (CIN)</b><br>{{cin}}</p>
     </address>
     <ul>
+      <li><a href="db-fabric.html">DB Fabric</a></li>
+      <li><a href="cloud-security.html">Compliance and Security</a></li>
       <li><a href="privacy.html">Privacy policy</a></li>
       <li><a href="terms.html">Terms of service</a></li>
       <li><a href="refunds.html">Cancellation and refunds</a></li>
