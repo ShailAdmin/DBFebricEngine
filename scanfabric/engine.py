@@ -13,7 +13,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from zoneinfo import ZoneInfo
 
-from . import inventory, plans, providers, savings
+from . import apps, inventory, plans, providers, savings
 from .checks import ALL, SEVERITIES, WEIGHT, of
 from .providers import LIMIT, Failed, Place, Problem
 from .store import Store
@@ -144,7 +144,12 @@ class Engine:
             self._check(sid)
             org = store.one("SELECT * FROM orgs WHERE id=?", target["org_id"])
             room = plans.room(store, org, LIMIT[target["kind"]], target["id"])
-            found = providers.module(target["kind"]).places({**json.loads(target["config"]), "token": target["token"]}, store.unseal(target["secrets"]), org["external_id"], org["plan"] == plans.OWN, room)
+            config = {**json.loads(target["config"]), "token": target["token"]}
+            if target["kind"] == "web":
+                config["sure"] = bool(config.get("app"))
+                if config["sure"]:  # the cloud account proves whose it is, and is asked every time
+                    config = apps.prove(store, org, config, org["plan"] == plans.OWN)
+            found = providers.module(target["kind"]).places(config, store.unseal(target["secrets"]), org["external_id"], org["plan"] == plans.OWN, room)
             store.run("UPDATE scans SET total=? WHERE id=?", len(found), sid)
             store.run("UPDATE targets SET size=? WHERE id=?", max(1, sum(not a.startswith("organizations/") for a, _, _ in found)), target["id"])
             if not found:
@@ -175,7 +180,7 @@ class Engine:
         def one(place: Place):
             self._check(sid)
             try:
-                return place, examine(place, target["kind"]), savings.examine(place, target["kind"]), inventory.examine(place, target["kind"])
+                return place, examine(place, target["kind"]), savings.examine(place, target["kind"]), inventory.examine(place, target["kind"]), apps.examine(place, target["kind"])
             finally:
                 if place is not places[0]:
                     place.close()
@@ -186,10 +191,11 @@ class Engine:
             for j in jobs:
                 j.cancel()
         places[0].close()
-        self.save(sid, target, account, name, {p.region: got for p, got, _, _ in results})
-        savings.save(self.store, sid, target, account, name, {p.region: got for p, _, got, _ in results})
-        inventory.save(self.store, sid, target, account, name, {p.region: got for p, _, _, got in results})
-        looked = [r for _, got, _, _ in results for r in got.values()]
+        self.save(sid, target, account, name, {p.region: got for p, got, *_ in results})
+        savings.save(self.store, sid, target, account, name, {p.region: got for p, _, got, *_ in results})
+        inventory.save(self.store, sid, target, account, name, {p.region: got for p, _, _, got, _ in results})
+        apps.save(self.store, sid, target, account, name, {p.region: got for p, *_, got in results})
+        looked = [r for _, got, *_ in results for r in got.values()]
         if not any(fine or wrong for fine, wrong, _ in looked):  # otherwise nothing found would look like nothing wrong
             errors = Counter(error for _, _, error in looked if error)
             raise Problem(f"Nothing could be read here. {errors.most_common(1)[0][0]}" if errors else "No check found anything to look at here.")
@@ -228,7 +234,7 @@ class Engine:
         for r in self.store.all("SELECT DISTINCT account FROM results WHERE target_id=?", target["id"]):
             if r["account"] not in accounts:
                 self.store.run("DELETE FROM results WHERE target_id=? AND account=?", target["id"], r["account"])
-                for table in ("findings", "savings", "saving_errors", "resources", "resource_errors", "fixing"):
+                for table in ("findings", "savings", "saving_errors", "resources", "resource_errors", "applications", "application_errors", "fixing"):
                     self.store.run(f"DELETE FROM {table} WHERE target_id=? AND account=?", target["id"], r["account"])
 
     def finish(self, sid: int) -> None:
