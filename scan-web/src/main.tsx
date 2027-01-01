@@ -6,6 +6,7 @@ import { day, get, type Kind, post } from "./api";
 import { Account, Audit, Benchmark, Customers, Plan, ServiceSettings, Users } from "./Company";
 import { ConfirmEmail, Enter, PasswordForm } from "./Enter";
 import { CheckPage, Findings, Overview } from "./Findings";
+import { Inventory } from "./Inventory";
 import { Connect, PlatformPage, Platforms, Scans } from "./Platforms";
 import { Fixes, Savings } from "./Savings";
 import "./styles.css";
@@ -25,6 +26,7 @@ function screen(path: string, s: Session, reload: () => void) {
   if (area === "findings") return id ? <CheckPage key={id} id={id} /> : <Findings />;
   if (area === "platforms") return id === "new" ? <Connect key={sub} kind={sub as Kind} /> : id ? <PlatformPage key={id} id={+id} /> : <Platforms />;
   if (area === "benchmark" && s.org!.cis) return <Benchmark />;
+  if (area === "inventory") return <Inventory />;
   if (area === "savings") return <Savings />;
   if (area === "fixes" && s.org!.fixes) return <Fixes />;
   if (area === "scans") return <Scans />;
@@ -65,7 +67,7 @@ function App() {
   if (s.user.must_change) return <main className="bare stack"><h1>Choose your own password</h1><p className="none">You signed in with a temporary password. Pick a new one to continue.</p><PasswordForm label="Set password" onDone={load} /></main>;
   const nav: [string, string, string][] = [["/", "Overview", "home"], ["/findings", "Findings", "list"], ["/platforms", "Platforms", "cloud"]];
   if (s.org!.cis) nav.push(["/benchmark", "CIS Benchmark", "shield"]);
-  nav.push(["/savings", "Cost optimisation", "coins"], ["/scans", "Scans", "pulse"]);
+  nav.push(["/inventory", "Inventory", "database"], ["/savings", "Cost optimisation", "coins"], ["/scans", "Scans", "pulse"]);
   if (s.org!.fixes) nav.push(["/fixes", "Fixes", "wrench"]);
   if (s.user.role === "admin") { nav.push(["/users", "Users", "users"], ["/audit", "Audit log", "log"]); if (!s.org!.own) nav.push(["/plan", "Plan", "card"]); }
   if (s.user.operator) nav.push(["/customers", "Customers", "inbox"], ["/service", "Service settings", "gear"]);

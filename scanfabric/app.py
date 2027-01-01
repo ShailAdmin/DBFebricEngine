@@ -7,6 +7,7 @@ import logging
 import re
 import secrets
 import sqlite3
+import threading
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -20,7 +21,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from pydantic import BaseModel, Field
 
-from . import COMPANY, PRODUCT, __version__, aws, benchmark, fixes, mail, plans, providers, report, savings, security, server, web
+from . import COMPANY, PRODUCT, __version__, aws, benchmark, fixes, inventory, mail, plans, providers, report, savings, security, server, tagging, web
 from .checks import ALL, SEVERITIES
 from .engine import OPEN, Engine, examine, narrowed, next_time, summary
 from .providers import KINDS, LABELS, LIMIT, Problem
@@ -91,8 +92,17 @@ class FixIn(BaseModel):
 
 
 class FixingIn(BaseModel):
-    account: str = Field(pattern=r"^\d{12}$")
+    account: str = Field(min_length=1, max_length=100)
     on: bool
+
+
+class TagRule(BaseModel):
+    key: str = Field(min_length=1, max_length=63)
+    values: list[str] = Field([], max_length=100)
+
+
+class TagRulesIn(BaseModel):
+    rules: list[TagRule] = Field(max_length=30)
 
 
 class IdsIn(BaseModel):
@@ -179,7 +189,7 @@ def create_app(store: Store | None = None, clock: bool = True) -> FastAPI:
     @app.middleware("http")
     async def guard(request: Request, call_next):
         path = request.url.path
-        most = server.MOST if path == "/agent/report" else 200_000
+        most = {"/agent/report": server.MOST, "/internal/tags/upload": tagging.SIZE}.get(path, 200_000)
         size = request.headers.get("content-length", "")
         if request.method in ("POST", "PUT", "DELETE", "PATCH"):
             if not size.isdigit() or int(size) > most:
@@ -544,7 +554,8 @@ def create_app(store: Store | None = None, clock: bool = True) -> FastAPI:
 
     @app.put("/internal/platforms/{tid}/fixing")
     def set_fixing(tid: int, body: FixingIn, me: dict = Depends(admin)):
-        t, config, hidden = aws_platform(tid, me)
+        t = platform(tid, me)
+        config, hidden = json.loads(t["config"]), store.unseal(t["secrets"])
         if not store.one("SELECT 1 FROM results WHERE target_id=? AND account=? LIMIT 1", tid, body.account):
             raise HTTPException(404, "This account has not been scanned.")
         if body.on:
@@ -555,14 +566,14 @@ def create_app(store: Store | None = None, clock: bool = True) -> FastAPI:
             if throttle.blocked(f"connect {me['org_id']}"):
                 raise HTTPException(429, "Too many attempts. Wait 15 minutes and try again.")
             try:
-                fixes.ready(config, hidden, me["org"]["external_id"], body.account)
+                tagging.ready(t["kind"], config, hidden, me["org"]["external_id"], body.account)
             except Problem:
                 throttle.count(f"connect {me['org_id']}")
                 raise
             store.run("INSERT OR REPLACE INTO fixing(target_id, account, org_id, actor, at) VALUES (?,?,?,?,?)", tid, body.account, me["org_id"], me["email"], time.time())
         else:
             store.run("DELETE FROM fixing WHERE target_id=? AND account=?", tid, body.account)
-        note(me, f"Fixes turned {'on' if body.on else 'off'}", f"{t['name']}, account {body.account}")
+        note(me, f"{'Fixes' if t['kind'] == 'aws' else 'Adding tags'} turned {'on' if body.on else 'off'}", f"{t['name']}, account {body.account}")
         return {"ok": True}
 
     def the_job(body: FixIn, me: dict) -> tuple[dict, fixes.Job]:
@@ -637,6 +648,115 @@ def create_app(store: Store | None = None, clock: bool = True) -> FastAPI:
     @app.get("/internal/fixes")
     def fix_history(me: dict = Depends(reader)):
         return [{**r, "call": json.loads(r["call"])} for r in store.all("SELECT id, at, actor, account, account_name, region, name, title, call, was, becomes, undo, status, error FROM fix_runs WHERE org_id=? ORDER BY id DESC LIMIT 200", me["org_id"])]
+
+    # ---- what is there, and its tags ----------------------------------------------------------------
+    @app.get("/internal/inventory")
+    def whole_inventory(target: int | None = None, account: str = "", me: dict = Depends(reader)):
+        tid = chosen(target, me)
+        where, args = narrowed(me["org_id"], tid, account)
+        with store.lock:
+            errors = [dict(r) for r in store.db.execute(f"SELECT kind, error, count(DISTINCT account) AS accounts, count(DISTINCT region) AS regions FROM resource_errors WHERE {where} GROUP BY kind, error ORDER BY accounts DESC, regions DESC LIMIT 12", args)]
+        looked = store.one("SELECT 1 FROM resources WHERE org_id=? LIMIT 1", me["org_id"])
+        return {**inventory.overview(inventory.rows(store, me["org"], tid, account), inventory.rules(store, me["org"])), "errors": errors, "scanned": bool(looked), "may_tag": may_fix(me["org"])}
+
+    def wanted_rows(me: dict, target: int | None, account: str, kind: str, text: str, missing: str) -> list[dict]:
+        found = inventory.rows(store, me["org"], chosen(target, me), account, kind, text.strip())
+        if missing == "any":
+            return [r for r in found if r["missing"]]
+        if missing == "untagged":
+            return [r for r in found if not inventory.own_tags(r["tags"])]
+        return [r for r in found if missing in r["missing"] + r["wrong"]] if missing else found
+
+    @app.get("/internal/inventory/resources")
+    def resources(target: int | None = None, account: str = "", kind: str = "", text: str = "", missing: str = "", offset: int = 0, me: dict = Depends(reader)):
+        """`missing` is a mandatory tag, or any, or untagged."""
+        found, at = wanted_rows(me, target, account, kind, text, missing), max(0, offset)
+        return {"n": len(found), "rows": found[at:at + 50]}
+
+    @app.get("/internal/inventory.xlsx")
+    def tag_file(target: int | None = None, account: str = "", kind: str = "", text: str = "", missing: str = "any", me: dict = Depends(reader)):
+        found = wanted_rows(me, target, account, kind, text, missing)
+        return Response(tagging.workbook(found, inventory.rules(store, me["org"])), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": f'attachment; filename="tags-{time.strftime("%Y-%m-%d")}.xlsx"'})
+
+    @app.put("/internal/tag-rules")
+    def set_rules(body: TagRulesIn, me: dict = Depends(admin)):
+        out = []
+        for r in body.rules:
+            key = r.key.strip()
+            if not inventory.KEY.fullmatch(key) or key.lower().startswith(("aws:", "azure", "microsoft", "windows", "goog")):
+                raise HTTPException(400, f"{key} cannot be a tag in every cloud. Start with a letter, and use letters, digits, spaces and _ - . : = + @.")
+            if inventory.as_label(key) in {inventory.as_label(o["key"]) for o in out}:
+                raise HTTPException(400, f"{key} is in the list twice. Google Cloud cannot tell such names apart.")
+            out.append({"key": key, "values": list(dict.fromkeys(v.strip()[:256] for v in r.values if v.strip()))})
+        store.run("INSERT OR REPLACE INTO tag_rules(org_id, rules, actor, at) VALUES (?,?,?,?)", me["org_id"], json.dumps(out), me["email"], time.time())
+        note(me, "Mandatory tags changed", ", ".join(r["key"] for r in out) or "none")
+        return {"ok": True}
+
+    def tag_job(jid: int, me: dict) -> dict:
+        job = store.one("SELECT * FROM tag_jobs WHERE id=? AND org_id=?", jid, me["org_id"])
+        if not job:
+            raise HTTPException(404, "This upload does not exist any more.")
+        return job
+
+    def shown_job(job: dict, me: dict) -> dict:
+        places = []
+        for r in store.all("SELECT target_id, cloud, account, account_name, count(*) AS n FROM tag_changes WHERE job_id=? GROUP BY target_id, account ORDER BY n DESC", job["id"]):
+            t = store.one("SELECT config FROM targets WHERE id=? AND org_id=?", r["target_id"], me["org_id"])
+            c = json.loads(t["config"]) if t else {}
+            places.append({**r, "on": bool(store.one("SELECT 1 FROM fixing WHERE target_id=? AND account=?", r["target_id"], r["account"])), "role": fixes.ROLE, "whole": bool(c.get("whole")), "auth": c.get("auth", ""), "who": c.get("email") or c.get("client_id") or ""})
+        changes = store.all("SELECT id, cloud, account, account_name, region, kind, rid, name, tags, status, error FROM tag_changes WHERE job_id=? ORDER BY CASE status WHEN 'failed' THEN 0 WHEN 'unknown' THEN 1 ELSE 2 END, id LIMIT 200", job["id"])
+        counts = {r["status"]: r["n"] for r in store.all("SELECT status, count(*) AS n FROM tag_changes WHERE job_id=? GROUP BY status", job["id"])}
+        return {**{k: job[k] for k in ("id", "at", "actor", "file", "status", "finished")}, **json.loads(job["about"]), "accounts": places, "counts": counts, "changes": [{**c, "tags": json.loads(c["tags"])} for c in changes]}
+
+    @app.post("/internal/tags/upload")
+    async def upload_tags(request: Request, name: str = "", me: dict = Depends(fixer)):
+        raw = await request.body()
+
+        def keep() -> dict:
+            got = tagging.read(store, me["org"], raw)
+            about = {"rows": got["rows"], "kept": got["kept"], "tags": sum(len(c["tags"]) for c in got["changes"]), "problems": got["problems"][:200], "n_problems": len(got["problems"])}
+            with store.together():
+                store.db.execute("DELETE FROM tag_jobs WHERE org_id=? AND status='preview' AND (actor=? OR at<?)", (me["org_id"], me["email"], time.time() - 86400))
+                jid = store.db.execute("INSERT INTO tag_jobs(org_id, at, actor, file, status, about) VALUES (?,?,?,?,'preview',?)", (me["org_id"], time.time(), me["email"], name[:200] or "tags.xlsx", json.dumps(about))).lastrowid
+                store.db.executemany("INSERT INTO tag_changes(job_id, target_id, cloud, account, account_name, region, kind, rid, name, tags, status) VALUES (?,?,?,?,?,?,?,?,?,?,'waiting')",
+                                     [(jid, c["target_id"], c["cloud"], c["account"], c["account_name"], c["region"], c["kind"], c["rid"], c["name"], json.dumps(c["tags"])) for c in got["changes"]])
+            return shown_job(tag_job(jid, me), me)
+        return await run_in_threadpool(keep)
+
+    @app.get("/internal/tags")
+    def tag_history(me: dict = Depends(reader)):
+        return [{**{k: j[k] for k in ("id", "at", "actor", "file", "status", "finished")}, "counts": {r["status"]: r["n"] for r in store.all("SELECT status, count(*) AS n FROM tag_changes WHERE job_id=? GROUP BY status", j["id"])}}
+                for j in store.all("SELECT * FROM tag_jobs WHERE org_id=? AND status<>'preview' ORDER BY id DESC LIMIT 30", me["org_id"])]
+
+    @app.get("/internal/tags/{jid}")
+    def one_tag_job(jid: int, me: dict = Depends(reader)):
+        return shown_job(tag_job(jid, me), me)
+
+    @app.post("/internal/tags/{jid}/run")
+    def run_tags(jid: int, me: dict = Depends(fixer)):
+        with store.lock:
+            job = tag_job(jid, me)
+            if job["status"] != "preview" or job["actor"] != me["email"]:
+                raise HTTPException(409, "This upload was used already. Upload the file again.")
+            if store.one("SELECT 1 FROM tag_jobs WHERE org_id=? AND status='running'", me["org_id"]):
+                raise HTTPException(409, "Tags from another file are being added. Wait until that is done.")
+            if not store.one("SELECT 1 FROM tag_changes c JOIN fixing f ON f.target_id=c.target_id AND f.account=c.account WHERE c.job_id=? AND f.org_id=?", jid, me["org_id"]):
+                raise HTTPException(409, "Adding tags is off for every account in this file.")
+            store.run("UPDATE tag_jobs SET status='running', at=? WHERE id=?", time.time(), jid)
+        n = store.one("SELECT count(*) AS n FROM tag_changes WHERE job_id=?", jid)["n"]
+        note(me, "Adding tags started", f"{job['file']}, {n} resource{'s' if n != 1 else ''}")
+
+        def go() -> None:
+            try:
+                tagging.run(store, jid)
+            except Exception:
+                log.exception("adding tags %s broke", jid)
+                store.run("UPDATE tag_changes SET status='unknown', error='It stopped with an error. The next scan shows whether the tags were added.' WHERE job_id=? AND status='waiting'", jid)
+                store.run("UPDATE tag_jobs SET status='partial', finished=? WHERE id=?", time.time(), jid)
+            counts = {r["status"]: r["n"] for r in store.all("SELECT status, count(*) AS n FROM tag_changes WHERE job_id=? GROUP BY status", jid)}
+            note(me, "Adding tags finished", f"{job['file']}: {counts.get('done', 0)} tagged, {counts.get('failed', 0)} failed, {counts.get('kept', 0)} had the tags already")
+        threading.Thread(target=go, name=f"tags-{jid}", daemon=True).start()
+        return {"ok": True}
 
     # ---- the benchmark -----------------------------------------------------------------------
     def with_cis(me: dict = Depends(reader)) -> dict:
@@ -738,7 +858,7 @@ def create_app(store: Store | None = None, clock: bool = True) -> FastAPI:
                 at = at or aws.root(json.loads(t["config"]), store.unseal(t["secrets"]), me["org"]["external_id"])
             if not at and re.fullmatch(r"\d{12}", account):  # the role is there, but the platform is not connected yet
                 at = aws.root({"auth": "role", "account_id": account, "role": aws.ROLE}, {}, me["org"]["external_id"])
-        return Response(aws.template(principal, me["org"]["external_id"], fixes.ACTIONS, whole, at), media_type="application/yaml", headers={"Content-Disposition": f'attachment; filename="scan-{"organisation" if whole else "role"}.yaml"'})
+        return Response(aws.template(principal, me["org"]["external_id"], sorted({*fixes.ACTIONS, *tagging.ACTIONS}), whole, at), media_type="application/yaml", headers={"Content-Disposition": f'attachment; filename="scan-{"organisation" if whole else "role"}.yaml"'})
 
     def looked_at(body: PlatformIn, me: dict, old: dict | None = None) -> tuple[dict, dict, dict]:
         m, own = providers.module(body.kind), me["org"]["plan"] == plans.OWN

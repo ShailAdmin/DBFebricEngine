@@ -13,7 +13,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from zoneinfo import ZoneInfo
 
-from . import plans, providers, savings
+from . import inventory, plans, providers, savings
 from .checks import ALL, SEVERITIES, WEIGHT, of
 from .providers import LIMIT, Failed, Place, Problem
 from .store import Store
@@ -73,6 +73,8 @@ class Engine:
         self.cancelled: set[int] = set()
         self.saving = threading.Lock()
         store.run("UPDATE fix_runs SET status='unknown', error='The service was restarted meanwhile. Look in AWS whether the change was made.' WHERE status='running'")
+        store.run("UPDATE tag_changes SET status='unknown', error='The service was restarted meanwhile. The next scan shows whether the tags were added.' WHERE status='waiting' AND job_id IN (SELECT id FROM tag_jobs WHERE status='running')")
+        store.run("UPDATE tag_jobs SET status='partial', finished=? WHERE status='running'", time.time())
         for s in store.all("SELECT id FROM scans WHERE status IN ('queued','running')"):
             store.run("UPDATE scans SET status='failed', finished=?, error='The service was restarted during this scan. Start it again.' WHERE id=?", time.time(), s["id"])
 
@@ -173,7 +175,7 @@ class Engine:
         def one(place: Place):
             self._check(sid)
             try:
-                return place, examine(place, target["kind"]), savings.examine(place, target["kind"])
+                return place, examine(place, target["kind"]), savings.examine(place, target["kind"]), inventory.examine(place, target["kind"])
             finally:
                 if place is not places[0]:
                     place.close()
@@ -184,9 +186,10 @@ class Engine:
             for j in jobs:
                 j.cancel()
         places[0].close()
-        self.save(sid, target, account, name, {p.region: got for p, got, _ in results})
-        savings.save(self.store, sid, target, account, name, {p.region: got for p, _, got in results})
-        looked = [r for _, got, _ in results for r in got.values()]
+        self.save(sid, target, account, name, {p.region: got for p, got, _, _ in results})
+        savings.save(self.store, sid, target, account, name, {p.region: got for p, _, got, _ in results})
+        inventory.save(self.store, sid, target, account, name, {p.region: got for p, _, _, got in results})
+        looked = [r for _, got, _, _ in results for r in got.values()]
         if not any(fine or wrong for fine, wrong, _ in looked):  # otherwise nothing found would look like nothing wrong
             errors = Counter(error for _, _, error in looked if error)
             raise Problem(f"Nothing could be read here. {errors.most_common(1)[0][0]}" if errors else "No check found anything to look at here.")
@@ -225,7 +228,7 @@ class Engine:
         for r in self.store.all("SELECT DISTINCT account FROM results WHERE target_id=?", target["id"]):
             if r["account"] not in accounts:
                 self.store.run("DELETE FROM results WHERE target_id=? AND account=?", target["id"], r["account"])
-                for table in ("findings", "savings", "saving_errors", "fixing"):
+                for table in ("findings", "savings", "saving_errors", "resources", "resource_errors", "fixing"):
                     self.store.run(f"DELETE FROM {table} WHERE target_id=? AND account=?", target["id"], r["account"])
 
     def finish(self, sid: int) -> None:

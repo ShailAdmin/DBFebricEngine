@@ -1,6 +1,6 @@
 """Fixes that an admin can run from the console, in AWS accounts only.
 
-This is the only part of the service that can change anything, and it is kept small on purpose:
+Only this and tagging.py can change anything, and both are kept small on purpose:
 - It works with a role of its own, ScanFabricFix. The role that scans can still only read.
 - Each account is off until an admin of the customer turns it on.
 - A session may only make the one changing call of its fix. The session policy and the client both see to that.
@@ -139,10 +139,18 @@ ACTIONS = sorted({a for f in ALL.values() for a in f.allow + f.reads})
 
 def _session(base, account: str, external_id: str, f: Fix | None):
     """A session that can look, and make the one change of this fix."""
-    actions = [*f.allow, *f.reads] if f else ["sts:GetCallerIdentity"]
+    return _enter(base, account, external_id, [*f.allow, *f.reads] if f else ["sts:GetCallerIdentity"], f.operation if f else "")
+
+
+def tag_session(base, account: str, external_id: str, actions: list[str]):
+    """For tagging.py: a session that can look at tags and add some."""
+    return _enter(base, account, external_id, actions, "TagResources")
+
+
+def _enter(base, account: str, external_id: str, actions: list[str], operation: str):
     policy = json.dumps({"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": actions, "Resource": "*"}]}, separators=(",", ":"))
     c = aws._client(base, "sts", aws.HOME).assume_role(RoleArn=f"arn:aws:iam::{account}:role/{ROLE}", RoleSessionName="scan-fabric-fix", ExternalId=external_id, DurationSeconds=900, Policy=policy)["Credentials"]
-    return aws.changing_session(c, f.operation if f else "")
+    return aws.changing_session(c, operation)
 
 
 def words(exc: Exception) -> str:

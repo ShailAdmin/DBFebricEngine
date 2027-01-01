@@ -108,7 +108,7 @@ def test_accounts_of_an_organisation(cloud, monkeypatch):
         return me
     monkeypatch.setattr(aws, "who", who)
     config, secrets = aws.clean({"auth": "server", "whole": True, "leave_out": ids["Old"]}, {}, True)
-    got = aws.test(config, secrets, "ext-1", [], True)
+    got = aws.test(config, secrets, "ext-1", True)
     assert {a["id"] for a in got["accounts"]} == {"123456789012", ids["Payments"], ids["Data"]}
     assert [a["name"] for a in got["unreachable"]] == ["Data"] and "missing in this account" in got["unreachable"][0]["why"] and [a["name"] for a in got["left_out"]] == ["Old"]
 
