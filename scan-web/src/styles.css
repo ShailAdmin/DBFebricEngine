@@ -246,3 +246,26 @@ dialog .panel.narrow { border: 0; padding: 0; max-width: none; }
 @media (max-width: 800px) { .remedies.money details > div, .remedies.wide details > div { padding-left: 0; } .remedies.money summary, .remedies.wide summary { grid-template-columns: minmax(0, 1fr) auto; } .remedies.money summary > :first-child, .remedies.wide summary > :first-child { grid-column: 1 / -1; } .remedies.money summary span:last-child, .remedies.wide summary span:last-child { grid-column: auto; } }
 .found .fixit { grid-column: 2 / -1; } .fixit { margin-top: 8px; }
 .remedies .spots h3 { margin: 8px 0 4px; } .remedies .spots .options { list-style: disc; padding-left: 20px; gap: 4px; margin-bottom: 6px; } .fix ol ul { margin: 8px 0; padding-left: 20px; display: grid; gap: 8px; list-style: disc; }
+
+/* inventory */
+.tally { display: flex; flex-wrap: wrap; gap: 1rem 2.5rem; margin: 0; }
+.tally dt { font-size: .85rem; }
+.tally dd { margin: 0; font-size: 1.7rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+.title { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; justify-content: space-between; }
+.title h2 { margin: 0; }
+.shares { display: grid; gap: .15rem; }
+.shares button { all: unset; cursor: pointer; padding: .4rem .5rem; margin: 0 -.5rem; border-radius: 6px; }
+.shares button:hover { background: color-mix(in srgb, currentColor 6%, transparent); }
+.shares button:focus-visible { outline: 2px solid currentColor; }
+.share { display: grid; grid-template-columns: 10.5rem 1fr 4rem 3rem; gap: .75rem; align-items: center; }
+.share span { overflow-wrap: anywhere; }
+.share b, .share small { text-align: right; font-variant-numeric: tabular-nums; }
+.share .meter { height: .55rem; border-radius: 4px; overflow: hidden; background: color-mix(in srgb, currentColor 10%, transparent); }
+.share .meter i { display: block; height: 100%; border-radius: 0 4px 4px 0; background: var(--target); }
+.tags { display: flex; flex-wrap: wrap; gap: .3rem; margin: .35rem 0; }
+.tag { font-size: .8rem; padding: .1rem .45rem; border-radius: 4px; background: color-mix(in srgb, currentColor 8%, transparent); overflow-wrap: anywhere; }
+.tag.warn { outline: 1px solid var(--warn); }
+.rid { display: block; font-size: .75rem; overflow-wrap: anywhere; }
+.rule { display: grid; grid-template-columns: 1fr 1.6fr auto; gap: .6rem; align-items: end; }
+@media (max-width: 640px) { .share { grid-template-columns: 1fr auto auto; } .share .meter { grid-column: 1 / -1; grid-row: 2; } .rule { grid-template-columns: 1fr auto; } .rule > :nth-child(2) { grid-row: 2; grid-column: 1 / -1; } }
+.panel h2 + .steps { margin-top: .6rem; }

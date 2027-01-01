@@ -222,7 +222,7 @@ function AzureSteps({ whole, subscription }: { whole: boolean; subscription: str
     <h3>Good to know</h3><p>{whole && "New subscriptions are included in the next scan by themselves. "}The secret ends after one year. Create a new one before that, and enter it under Edit.</p></section>;
 }
 
-const APIS = "cloudresourcemanager compute iam storage bigquery container sqladmin logging orgpolicy".split(" ").map((a) => `${a}.googleapis.com`).join(" ");
+const APIS = "cloudresourcemanager compute iam storage bigquery container sqladmin pubsub logging orgpolicy".split(" ").map((a) => `${a}.googleapis.com`).join(" ");
 function GoogleSteps({ whole, project }: { whole: boolean; project: string }) {
   const [org, setOrg] = useState("");
   const roles = ["roles/viewer", "roles/iam.securityReviewer", ...(whole ? ["roles/resourcemanager.organizationViewer"] : [])].join(" ");

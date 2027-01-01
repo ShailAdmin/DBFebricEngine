@@ -13,7 +13,7 @@ from botocore.exceptions import ClientError
 from test_scan_app import Desk
 from test_scan_aws import cloud  # noqa: F401
 
-from scanfabric import aws, fixes, savings
+from scanfabric import aws, fixes, savings, tagging
 from scanfabric.engine import Engine
 from scanfabric.providers import Failed
 
@@ -250,10 +250,10 @@ def test_role_for_fixes(desk):
     role = roles["FixRole"]["Properties"]
     assert role["RoleName"] == fixes.ROLE and "ManagedPolicyArns" not in role
     allowed = role["Policies"][0]["PolicyDocument"]["Statement"][0]["Action"]
-    assert allowed == fixes.ACTIONS and not [a for a in allowed if "*" in a or a.startswith(("iam:", "sts:")) or "Delete" in a]
+    assert allowed == sorted({*fixes.ACTIONS, *tagging.ACTIONS}) and not [a for a in allowed if "*" in a or a.startswith(("iam:", "sts:")) or "Delete" in a]
     assert role["AssumeRolePolicyDocument"] == roles["Role"]["Properties"]["AssumeRolePolicyDocument"]
     reads = roles["Role"]["Properties"]["Policies"][0]["PolicyDocument"]["Statement"][0]["Action"]
-    assert not set(reads) & {a for f in fixes.ALL.values() for a in f.allow}  # the role for scans still changes nothing
+    assert not set(reads) & ({a for f in fixes.ALL.values() for a in f.allow} | {a for a in tagging.ACTIONS if "Get" not in a})  # the role for scans still changes nothing
 
 
 def test_options_fit_the_setup():

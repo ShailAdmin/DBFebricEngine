@@ -9,7 +9,7 @@ export const sums = (a: Amounts) => Object.entries(a).filter(([, n]) => n > 0).m
 
 // ---- a fix that an admin runs from here ----------------------------------------------------
 type What = { kind: "finding" | "saving"; id: number };
-type Where = { account: string; account_name: string; target_id: number; on: boolean; role: string; whole: boolean; auth: string };
+export type Where = { account: string; account_name: string; target_id: number; on: boolean; role: string; whole: boolean; auth: string };
 type Preview = { done: boolean; account: string; account_name: string; name: string; title: string; before: string; after: string; undo: string; note: string; seal: string; call: { service: string; operation: string; region: string; parameters: object } };
 
 export function FixButton({ what, onDone }: { what: What; onDone: () => void }) {
@@ -51,7 +51,7 @@ function Fix({ what, onClose, onDone }: { what: What; onClose: () => void; onDon
 }
 
 /** Fixes are off for an account until an admin turns them on. */
-function TurnOn({ at, onClose, onDone }: { at: Where; onClose: () => void; onDone: () => void }) {
+function TurnOn({ at, onClose, onDone, tags }: { at: Where; onClose: () => void; onDone: () => void; tags?: boolean }) {
   const [busy, setBusy] = useState(false);
   const [bad, setBad] = useState("");
   const own = useData(() => get<{ own: boolean }>("/connect"), []).data?.own;
@@ -60,8 +60,8 @@ function TurnOn({ at, onClose, onDone }: { at: Where; onClose: () => void; onDon
   const file = at.whole ? "scan-organisation.yaml" : "scan-role.yaml";
   const on = async () => { setBusy(true); setBad(""); try { await put(`/platforms/${at.target_id}/fixing`, { account: at.account, on: true }); onDone(); } catch (e) { setBad((e as Error).message); } setBusy(false); };
   return (
-    <Dialog wide title={`Fixes are off for ${at.account_name}`} onClose={onClose} foot={<><Button onClick={onClose}>Cancel</Button><Button kind="main" busy={busy} onClick={on}>Turn on for this account</Button></>}>
-      <p>Scans can only read. To change something, this service needs a second role, <code>{at.role}</code>, which allows only the fixes offered here. If the account has it already, turn fixes on now. Otherwise set it up once:</p>
+    <Dialog wide title={`${tags ? "Adding tags is" : "Fixes are"} off for ${at.account_name}`} onClose={onClose} foot={<><Button onClick={onClose}>Cancel</Button><Button kind="main" busy={busy} onClick={on}>Turn on for this account</Button></>}>
+      <p>Scans can only read. To change something, this service needs a second role, <code>{at.role}</code>, which allows only the fixes offered here and adding tags. {tags && "If you made it before tags could be added from here, update it with the newest template. "}If the account has it already, turn {tags ? "it" : "fixes"} on now. Otherwise set it up once:</p>
       <ol className="steps">
         <li>In CloudFormation, open the stack that made the role for scans. Choose Update, and set <code>AllowFixes</code> to Yes. If it does not ask for that, replace the template with the newest {keys ? <>{file} from the page for <Link to="/platforms/new/aws">connecting AWS</Link></> : <a href={"/internal/aws-role.yaml" + (at.whole ? "?whole=true" : "")}>{file}</a>}.{at.whole && " It is one stack for all accounts."}</li>
         {(own || keys) && <li>In IAM, open the {keys ? "user whose access key you gave" : "role of the server that this service runs on"}, choose Add permissions, Create inline policy, and paste this as JSON. Keep the policy that is there.<div className="command"><code>{policy}</code><Copy text={policy} label="" /></div></li>}
@@ -72,11 +72,27 @@ function TurnOn({ at, onClose, onDone }: { at: Where; onClose: () => void; onDon
   );
 }
 
+const GOOGLE = "compute.addresses.setLabels compute.disks.setLabels compute.forwardingRules.setLabels compute.globalAddresses.setLabels compute.globalForwardingRules.setLabels compute.images.setLabels compute.instances.setLabels compute.snapshots.setLabels storage.buckets.get storage.buckets.update bigquery.datasets.get bigquery.datasets.update".split(" ").join(",");
+/** Letting this service add tags. In AWS that is the role for fixes, in the other clouds one more permission. */
+export function AddAccess({ at, onClose, onDone }: { at: Where & { cloud: Kind; who: string }; onClose: () => void; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [bad, setBad] = useState("");
+  if (at.cloud === "aws") return <TurnOn at={at} onClose={onClose} onDone={onDone} tags />;
+  const azure = at.cloud === "azure";
+  const command = azure ? `az role assignment create --assignee ${at.who} --role "Tag Contributor" --scope /subscriptions/${at.account}`
+    : `gcloud iam roles create addLabels --project=${at.account} --title="Add labels" --permissions=${GOOGLE}\ngcloud projects add-iam-policy-binding ${at.account} --member=serviceAccount:${at.who} --role=projects/${at.account}/roles/addLabels --condition=None`;
+  const on = async () => { setBusy(true); setBad(""); try { await put(`/platforms/${at.target_id}/fixing`, { account: at.account, on: true }); onDone(); } catch (e) { setBad((e as Error).message); } setBusy(false); };
+  return <Dialog wide title={`Adding tags is off for ${at.account_name}`} onClose={onClose} foot={<><Button onClick={onClose}>Cancel</Button><Button kind="main" busy={busy} onClick={on}>Turn on for this account</Button></>}>
+    <p>Scans can only read. To add tags, give this service one more {azure ? <>role, <b>Tag Contributor</b>, which allows nothing else</> : "role. Google has no permission for labels alone on buckets and datasets, so that part of the role could also change their settings. This service only ever sends labels"}.</p>
+    <ol className="steps"><li>Run this in Cloud Shell, as {azure ? "an Owner of the subscription" : "an Owner of the project"}.<div className="command"><code>{command}</code><Copy text={command} label="" /></div></li><li>Wait a few minutes, then turn it on here.</li></ol>
+    <p className="small">Turning it on changes nothing yet. Every upload is shown to you first, and only admins can add tags.</p>{bad && <Notice>{bad}</Notice>}</Dialog>;
+}
+
 export function Switch({ tid, account, on, onDone }: { tid: number; account: string; on: { actor: string; at: number } | null; onDone: () => void }) {
   const can = useCan("admin"), toast = useToast();
   if (!on) return null;
-  const off = async () => { try { await put(`/platforms/${tid}/fixing`, { account, on: false }); toast("Fixes are off for this account"); onDone(); } catch (e) { toast((e as Error).message, true); } };
-  return <Notice tone="info">Admins can run fixes in this account from here. {on.actor} turned that on, {when(on.at)}. {can && <button type="button" className="linkish" onClick={off}>Turn it off</button>}</Notice>;
+  const off = async () => { try { await put(`/platforms/${tid}/fixing`, { account, on: false }); toast("Changes from here are off for this account"); onDone(); } catch (e) { toast((e as Error).message, true); } };
+  return <Notice tone="info">Admins can make changes in this account from here. {on.actor} turned that on, {when(on.at)}. {can && <button type="button" className="linkish" onClick={off}>Turn it off</button>}</Notice>;
 }
 
 type Run = { id: number; at: number; actor: string; account: string; account_name: string; region: string; name: string; title: string; was: string; becomes: string; undo: string; status: string; error: string | null; call: Preview["call"] };
