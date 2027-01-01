@@ -15,7 +15,7 @@ from typing import Any, Literal
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
@@ -33,6 +33,7 @@ COOKIE = "scanfabric"
 BUILD = (Path(__file__).parent / "BUILD").read_text().strip() if (Path(__file__).parent / "BUILD").is_file() else ""  # the installer writes it
 CONSOLE = re.search(r"assets/(index-[\w-]+\.js)", (STATIC / "index.html").read_text())  # a page that runs another one is from before an update
 Password = Field(min_length=10, max_length=200)
+USED = Query("", pattern="^(now|idle|unknown|30|90)?$")
 Email = Field(min_length=5, max_length=200)
 
 
@@ -662,8 +663,10 @@ def create_app(store: Store | None = None, clock: bool = True) -> FastAPI:
         looked = store.one("SELECT 1 FROM resources WHERE org_id=? LIMIT 1", me["org_id"])
         return {**inventory.overview(inventory.rows(store, me["org"], tid, account), inventory.rules(store, me["org"])), "errors": errors, "scanned": bool(looked), "may_tag": may_fix(me["org"])}
 
-    def wanted_rows(me: dict, target: int | None, account: str, kind: str, text: str, missing: str) -> list[dict]:
+    def wanted_rows(me: dict, target: int | None, account: str, kind: str, text: str, missing: str, used: str) -> list[dict]:
         found = inventory.rows(store, me["org"], chosen(target, me), account, kind, text.strip())
+        if used:
+            found = sorted((r for r in found if inventory.unused(r, used)), key=lambda r: r["used_at"] or 0)
         if missing == "any":
             return [r for r in found if r["missing"]]
         if missing == "untagged":
@@ -671,14 +674,14 @@ def create_app(store: Store | None = None, clock: bool = True) -> FastAPI:
         return [r for r in found if missing in r["missing"] + r["wrong"]] if missing else found
 
     @app.get("/internal/inventory/resources")
-    def resources(target: int | None = None, account: str = "", kind: str = "", text: str = "", missing: str = "", offset: int = 0, me: dict = Depends(reader)):
+    def resources(target: int | None = None, account: str = "", kind: str = "", text: str = "", missing: str = "", used: str = USED, offset: int = 0, me: dict = Depends(reader)):
         """`missing` is a mandatory tag, or any, or untagged."""
-        found, at = wanted_rows(me, target, account, kind, text, missing), max(0, offset)
+        found, at = wanted_rows(me, target, account, kind, text, missing, used), max(0, offset)
         return {"n": len(found), "rows": found[at:at + 50]}
 
     @app.get("/internal/inventory.xlsx")
-    def tag_file(target: int | None = None, account: str = "", kind: str = "", text: str = "", missing: str = "any", me: dict = Depends(reader)):
-        found = wanted_rows(me, target, account, kind, text, missing)
+    def tag_file(target: int | None = None, account: str = "", kind: str = "", text: str = "", missing: str = "any", used: str = USED, me: dict = Depends(reader)):
+        found = wanted_rows(me, target, account, kind, text, missing, used)
         return Response(tagging.workbook(found, inventory.rules(store, me["org"])), media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", headers={"Content-Disposition": f'attachment; filename="tags-{time.strftime("%Y-%m-%d")}.xlsx"'})
 
     @app.put("/internal/tag-rules")
