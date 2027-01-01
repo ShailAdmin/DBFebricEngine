@@ -7,7 +7,7 @@ Add customers, set plans, and decide what they can do.
 2. Open **Service settings** and enter your contact, terms and privacy policy.
 3. Look at the plans, prices and limits on the same page.
 4. Choose who can sign up: nobody, people you approve, or everybody.
-5. Scan real accounts of your own, compare the results, and only then take the **Preview** mark off a cloud.
+5. Scan real accounts of your own and compare the results. If a cloud is not ready for customers, mark it under **Marked as preview**.
 
 ## Add and manage customers
 1. Open **Customers** and press **Add a customer**, or approve those who signed up.

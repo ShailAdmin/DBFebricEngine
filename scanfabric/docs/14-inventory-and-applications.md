@@ -1,6 +1,8 @@
 # Know what you have
 Use the inventory, the list of applications and the diagrams.
 
+The list of applications and the diagrams are still a **preview**, so compare the first results with the console of your cloud.
+
 There is nothing to set up. Every scan of a cloud account updates these pages.
 
 ## Inventory
