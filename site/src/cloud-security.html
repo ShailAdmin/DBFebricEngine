@@ -116,6 +116,19 @@
   </div>
 </section>
 
+<section class="wrap band access" id="inventory">
+  <div class="lead">
+    <h2>Know what you have, and whose it is</h2>
+    <p>Each cloud scan lists resources and their tags in your AWS, Azure and Google Cloud accounts. Like the scans themselves, this is a preview.</p>
+  </div>
+  <div class="facts">
+    <div><h3>Your mandatory tags</h3><p>Choose the tags that every resource should have, such as owner or cost centre. You see how many resources miss each one.</p></div>
+    <div><h3>Fill the gaps in Excel</h3><p>Download the missing tags as an Excel file, fill it in and upload it. An admin checks a preview and confirms it.</p></div>
+    <div><h3>Existing tags stay</h3><p>Only missing tags are added. Adding them is off at first: we have to allow it, and you have to give a permission for it and turn it on for each account.</p></div>
+  </div>
+  <p class="key">Not every kind of resource is covered. Some kinds on AWS only show if they have a tag, and Google Cloud covers six services.</p>
+</section>
+
 <section class="apis" id="permission">
   <div class="wrap">
     <div class="lead">
@@ -150,7 +163,7 @@
   <h2>Questions people ask first</h2>
   <div>
     <details><summary>Does a good score mean that we are certified?</summary><p>No. The score shows how many of our checks are fine. It can help you prepare for an audit, but it is not a certificate, an audit or a penetration test.</p></details>
-    <details><summary>Does it fix problems for us?</summary><p>Mostly it tells you what to do, and your team does it. On AWS, an admin can also run nine fixes from the console, such as encrypting new disks by default. None of them deletes or interrupts anything, and each can be turned back. The admin sees the exact change, and whether it can add to your AWS bill, before confirming it. This is a preview and off at first: we have to allow it, and you have to create a second role for it and turn it on for each account. Scans never use that role, and only read.</p></details>
+    <details><summary>Does it fix problems for us?</summary><p>Mostly it tells you what to do, and your team does it. On AWS, an admin can also run nine fixes from the console, such as encrypting new disks by default. None of them deletes or interrupts anything, and each can be turned back. The admin sees the exact change, and whether it can add to your AWS bill, before confirming it. This is a preview and off at first: we have to allow it, and you have to create a second role for it and turn it on for each account. Scans never use that role, and only read. Adding missing tags is the other change an admin can make, also on Azure and Google Cloud.</p></details>
     <details><summary>Can it check servers in our own office or data centre?</summary><p>Yes, if they run Linux and can reach our service over HTTPS. You run a script on each one.</p></details>
     <details><summary>Does it read our source code?</summary><p>No. It looks at web applications from outside and at the settings of servers and clouds.</p></details>
     <details><summary>How do we pay?</summary><p>Create an account and choose a plan, and we will write to you about payment. You do not need a card to start, and nothing is charged online. A year costs the same as 10 months.</p></details>
