@@ -66,6 +66,13 @@ CREATE TABLE IF NOT EXISTS applications (id INTEGER PRIMARY KEY, org_id INTEGER 
   web_id INTEGER REFERENCES targets(id) ON DELETE SET NULL, UNIQUE (target_id, account, rid, url));
 CREATE INDEX IF NOT EXISTS applications_by_org ON applications(org_id);
 CREATE TABLE IF NOT EXISTS application_errors (org_id INTEGER NOT NULL, target_id INTEGER NOT NULL REFERENCES targets(id) ON DELETE CASCADE, account TEXT NOT NULL, region TEXT NOT NULL, kind TEXT NOT NULL, error TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS alerts (id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL, target_id INTEGER NOT NULL REFERENCES targets(id) ON DELETE CASCADE, account TEXT NOT NULL, account_name TEXT NOT NULL, region TEXT NOT NULL,
+  service TEXT NOT NULL, rid TEXT NOT NULL, severity INTEGER NOT NULL, title TEXT NOT NULL, kind TEXT NOT NULL, detail TEXT NOT NULL, resource TEXT NOT NULL, name TEXT NOT NULL, fix TEXT NOT NULL, link TEXT NOT NULL,
+  at REAL, first_seen REAL NOT NULL, scan_id INTEGER NOT NULL, UNIQUE (target_id, account, service, rid));
+CREATE INDEX IF NOT EXISTS alerts_by_org ON alerts(org_id, service, title);
+CREATE TABLE IF NOT EXISTS alert_sources (org_id INTEGER NOT NULL, target_id INTEGER NOT NULL REFERENCES targets(id) ON DELETE CASCADE, account TEXT NOT NULL, account_name TEXT NOT NULL, region TEXT NOT NULL,
+  service TEXT NOT NULL, state TEXT NOT NULL, note TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS alert_sources_by_org ON alert_sources(org_id);
 CREATE TABLE IF NOT EXISTS tag_rules (org_id INTEGER PRIMARY KEY REFERENCES orgs(id) ON DELETE CASCADE, rules TEXT NOT NULL, actor TEXT NOT NULL, at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS tag_jobs (id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL REFERENCES orgs(id) ON DELETE CASCADE, at REAL NOT NULL, actor TEXT NOT NULL, file TEXT NOT NULL, status TEXT NOT NULL, about TEXT NOT NULL, finished REAL);
 CREATE TABLE IF NOT EXISTS tag_changes (id INTEGER PRIMARY KEY, job_id INTEGER NOT NULL REFERENCES tag_jobs(id) ON DELETE CASCADE, target_id INTEGER NOT NULL, cloud TEXT NOT NULL, account TEXT NOT NULL, account_name TEXT NOT NULL, region TEXT NOT NULL,

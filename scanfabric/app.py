@@ -21,7 +21,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from pydantic import BaseModel, Field
 
-from . import COMPANY, PRODUCT, __version__, apps, aws, benchmark, diagram, fixes, inventory, mail, plans, providers, report, savings, security, server, tagging, web
+from . import COMPANY, PRODUCT, __version__, alerts, apps, aws, benchmark, dashboard, diagram, fixes, inventory, mail, manual, plans, protection, providers, report, savings, security, server, standards, tagging, web
 from .checks import ALL, SEVERITIES
 from .engine import OPEN, Engine, examine, narrowed, next_time, summary
 from .providers import KINDS, LABELS, LIMIT, Problem
@@ -413,14 +413,11 @@ def create_app(store: Store | None = None, clock: bool = True) -> FastAPI:
         tid = chosen(target, me)
         where, args = narrowed(me["org_id"], tid)
         with store.lock:
-            now = [dict(r) for r in store.db.execute(f"SELECT target_id, account, account_name, count(*) AS n, sum(severity=0) AS critical, sum(severity=1) AS high FROM findings WHERE {where} AND {OPEN} "
+            now = [dict(r) for r in store.db.execute(f"SELECT target_id, account, account_name, count(*) AS n, sum(severity=0) AS critical, sum(severity=1) AS high, sum(severity=2) AS medium FROM findings WHERE {where} AND {OPEN} "
                                                      "GROUP BY target_id, account ORDER BY critical DESC, high DESC, n DESC LIMIT 12", args)]
             fixed = store.db.execute(f"SELECT count(*) FROM findings WHERE {where} AND state='fixed' AND fixed>:now-30*86400", args).fetchone()[0]
             new = store.db.execute(f"SELECT count(*) FROM findings WHERE {where} AND {OPEN} AND first_seen>:now-7*86400", args).fetchone()[0]
-        history = []
-        if tid:
-            history = [{"at": s["finished"], **json.loads(s["summary"])["levels"]} for s in reversed(store.all("SELECT finished, summary FROM scans WHERE target_id=? AND status='done' ORDER BY id DESC LIMIT 20", tid))]
-        return {**summary(store, me["org_id"], tid), "fixed": fixed, "new": new, "worst": now, "history": history, "areas": areas(me, tid), "first": [c for c in check_rows(me, tid) if c["open"]][:6]}
+        return {**summary(store, me["org_id"], tid), "fixed": fixed, "new": new, "worst": now, "areas": areas(me, tid), "first": [c for c in check_rows(me, tid) if c["open"]][:6], **dashboard.more(store, me["org_id"], tid)}
 
     def check_rows(me: dict, target: int | None, account: str = "") -> list[dict]:
         where, args = narrowed(me["org_id"], target, account)
@@ -445,6 +442,43 @@ def create_app(store: Store | None = None, clock: bool = True) -> FastAPI:
                 a["all"] += 1
                 a["good"] += not c["open"]
         return sorted(out.values(), key=lambda a: a["good"] / a["all"])
+
+    @app.get("/internal/protection")
+    def protected(target: int | None = None, account: str = "", me: dict = Depends(reader)):
+        return protection.review(store, me["org_id"], chosen(target, me), account)
+
+    @app.get("/internal/docs")
+    def documentation(me: dict = Depends(reader)):
+        return [t for t in manual.topics() if me["operator"] or not t["operator"]]
+
+    @app.get("/internal/docs/img/{name}")
+    def documentation_picture(name: str, me: dict = Depends(reader)):
+        file = manual.picture(name)
+        if not file:
+            raise HTTPException(404, "This picture does not exist.")
+        return FileResponse(file)
+
+    @app.get("/internal/standards")
+    def all_standards(target: int | None = None, account: str = "", me: dict = Depends(reader)):
+        return standards.review(store, me["org_id"], chosen(target, me), account)
+
+    @app.get("/internal/standards/{key}")
+    def one_standard(key: str, target: int | None = None, account: str = "", me: dict = Depends(reader)):
+        if key not in standards.STANDARDS:
+            raise HTTPException(404, "This standard does not exist.")
+        return standards.review(store, me["org_id"], chosen(target, me), account, key)[0]
+
+    @app.get("/internal/alerts")
+    def from_clouds(target: int | None = None, account: str = "", service: str = "", level: str = "", text: str = "", me: dict = Depends(reader)):
+        tid = chosen(target, me)
+        return {"services": alerts.services(store, me["org_id"], tid, account), **alerts.groups(store, me["org_id"], tid, account, service, level, text)}
+
+    @app.get("/internal/alerts/{aid}")
+    def one_alert(aid: int, target: int | None = None, account: str = "", me: dict = Depends(reader)):
+        got = alerts.group(store, me["org_id"], aid, chosen(target, me), account)
+        if not got:
+            raise HTTPException(404, "This finding is not open any more.")
+        return got
 
     @app.get("/internal/checks")
     def checks(target: int | None = None, account: str = "", me: dict = Depends(reader)):

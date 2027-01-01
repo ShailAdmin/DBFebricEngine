@@ -223,10 +223,10 @@ function AzureSteps({ whole, subscription }: { whole: boolean; subscription: str
     <h3>Good to know</h3><p>{whole && "New subscriptions are included in the next scan by themselves. "}The secret ends after one year. Create a new one before that, and enter it under Edit.</p></section>;
 }
 
-const APIS = "cloudresourcemanager compute iam storage bigquery container sqladmin pubsub run appengine monitoring logging orgpolicy".split(" ").map((a) => `${a}.googleapis.com`).join(" ");
+const APIS = "cloudresourcemanager compute iam storage bigquery container sqladmin pubsub run appengine monitoring logging orgpolicy serviceusage securitycenter".split(" ").map((a) => `${a}.googleapis.com`).join(" ");
 function GoogleSteps({ whole, project }: { whole: boolean; project: string }) {
   const [org, setOrg] = useState("");
-  const roles = ["roles/viewer", "roles/iam.securityReviewer", ...(whole ? ["roles/resourcemanager.organizationViewer"] : [])].join(" ");
+  const roles = ["roles/viewer", "roles/iam.securityReviewer", "roles/securitycenter.findingsViewer", ...(whole ? ["roles/resourcemanager.organizationViewer"] : [])].join(" ");
   const target = whole ? `organizations add-iam-policy-binding ${safe(org, "ORGANISATION_ID")}` : `projects add-iam-policy-binding ${safe(project, "PROJECT_ID")}`;
   return <section className="panel fix"><h2>What to set up in Google Cloud</h2>
     <ol>

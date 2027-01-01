@@ -66,4 +66,4 @@ def of(provider: str) -> list[Check]:
     return [c for c in ALL.values() if c.provider == provider]
 
 
-from . import aws_ai, aws_identity, aws_logging, aws_network, aws_storage, aws_workloads, azure, gcp, server, web  # noqa: E402,F401
+from . import aws_ai, aws_identity, aws_logging, aws_network, aws_storage, aws_workloads, azure, enable, gcp, server, web  # noqa: E402,F401

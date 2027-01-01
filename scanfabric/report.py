@@ -8,7 +8,7 @@ import io
 import shlex
 import time
 
-from . import COMPANY, PRODUCT, benchmark
+from . import COMPANY, PRODUCT, benchmark, standards
 from .checks import ALL, SEVERITIES
 from .engine import OPEN, narrowed, summary
 from .providers import LABELS
@@ -83,6 +83,7 @@ def as_html(store: Store, org: dict, target: dict | None, cis: bool, account: st
         where += f", account {store.one('SELECT max(account_name) AS n FROM results WHERE org_id=? AND account=?', org['id'], account)['n'] or account}"
     of = benchmark.score(controls(store, org["id"], target and target["id"], account)) if cis and (not target or target["kind"] == "aws") else None
     benchmark_score = f"<div><b>{of['score']}</b><span>CIS score, {of['met']} of {of['met'] + of['failed']} controls met</span></div>" if of else ""
+    of_standards = "".join(f"<tr><td>{e(x['name'])}<small>{e(x['version'])}</small></td><td>{x['score']} of 100</td><td>{x['fine']} of {x['fine'] + x['open']} checked {e(x['unit'])} without gaps</td></tr>" for x in standards.review(store, org["id"], target and target["id"], account) if x["score"] is not None)
     note = f"Control numbers refer to the {benchmark.NAME} {benchmark.VERSION}. This report is not a certification." if cis else "This report is not a certification."
     return f"""<!doctype html><html lang="en"><meta charset="utf-8"><title>Security report, {e(where)}</title><style>
 body{{font:14px/1.5 system-ui,sans-serif;color:#232847;max-width:900px;margin:40px auto;padding:0 24px}}h1{{font-size:28px;margin:0;color:#1c2250}}h2{{font-size:17px;margin:0 0 4px;color:#1c2250}}h3{{font-size:14px;margin:14px 0 4px}}
@@ -91,7 +92,7 @@ pre{{background:#f1f3fa;padding:10px 12px;white-space:pre-wrap;overflow-wrap:any
 .critical{{color:#8f1230}}.high{{color:#b5480c}}.medium{{color:#8a5600}}.low{{color:#4a5a86}}h2 b{{margin-right:6px}}</style>
 <header><h1>Security report</h1><p>{e(where)}. {time.strftime('%d %B %Y')}. Made with {PRODUCT} by {COMPANY}.</p></header>
 <div class="top"><div><b>{'–' if s['score'] is None else s['score']}</b><span>best practice score of 100</span></div>{benchmark_score}{levels}</div>
-<p>{s['passed']} checks have nothing open and {s['failed']} do.{f" {s['unknown']} could not be carried out." if s['unknown'] else ''} Findings that your team accepted are left out.</p>{''.join(body) or '<p>Nothing is open.</p>'}<footer><p>{note}</p></footer></html>"""
+<p>{s['passed']} checks have nothing open and {s['failed']} do.{f" {s['unknown']} could not be carried out." if s['unknown'] else ''} Findings that your team accepted are left out.</p>{f'<h2>Security standards</h2><p>Only what a scan can check.</p><table>{of_standards}</table>' if of_standards else ''}{''.join(body) or '<p>Nothing is open.</p>'}<footer><p>{note}</p></footer></html>"""
 
 
 def controls(store: Store, org: int, target: int | None = None, account: str = "") -> list[dict]:
