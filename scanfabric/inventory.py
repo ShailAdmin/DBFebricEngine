@@ -14,7 +14,7 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import Any, Callable, Iterator
 
-from . import plans
+from . import plans, usage
 from .providers import Failed
 
 log = logging.getLogger("scanfabric")
@@ -29,6 +29,7 @@ class Item:
     region: str
     tags: dict[str, str] | None = None  # None until they are looked up
     here: bool = True       # whether this service can add tags to it
+    use: usage.Use | None = None  # when it was last used
 
 
 # ---- the tags that an organisation wants ---------------------------------------------
@@ -184,7 +185,7 @@ def aws_items(p) -> tuple[list[Item], dict[str, str]]:
         # A kind that was listed above is complete. What is only here was deleted a short while ago, or is made by AWS.
         if tags and aws_kind(service, kind) not in listed:
             out.append(Item(arn, aws_kind(service, kind), name, p.region, tags, service in AWS_TAGS))
-    return out, errors
+    return usage.aws(p, out, KEY_TYPES), errors
 
 
 # ---- Azure ---------------------------------------------------------------------------
@@ -197,7 +198,7 @@ def azure_items(p) -> tuple[list[Item], dict[str, str]]:
         groups = [Item(r["id"], "Resource group", r["name"], r.get("location") or "global", dict(r.get("tags") or {})) for r in p.pages(f"{base}/resourcegroups?api-version=2021-04-01", "value", following)]
     except Failed as exc:
         return [], {"": str(exc)}
-    return groups + found, {}
+    return groups + usage.azure(p, found), {}
 
 
 # ---- Google Cloud ----------------------------------------------------------------------
@@ -230,7 +231,7 @@ def gcp_items(p) -> tuple[list[Item], dict[str, str]]:
         except Exception as exc:
             log.exception("inventory of %s broke in %s", kind, project)
             errors[kind] = f"This stopped with an error ({type(exc).__name__}). Please report it."
-    return out, errors
+    return usage.gcp(p, out), errors
 
 
 # ---- keeping -----------------------------------------------------------------------------
@@ -261,8 +262,8 @@ def save(store, sid: int, target: dict, account: str, name: str, results: dict[s
                 db.execute("INSERT INTO resource_errors(org_id, target_id, account, account_name, region, kind, error) VALUES (?,?,?,?,?,?,?)", (org, tid, account, name, region, kind, error))
                 place, args = ("", []) if target["kind"] != "aws" else (" AND region=?", [region])
                 db.execute(f"UPDATE resources SET scan_id=? WHERE target_id=? AND account=?{place}" + (" AND kind=?" if kind else ""), (sid, tid, account, *args, *([kind] if kind else [])))
-            db.executemany("INSERT OR REPLACE INTO resources(org_id, target_id, cloud, account, account_name, region, kind, rid, name, tags, here, first_seen, scan_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                           [(org, tid, target["kind"], account, name, x.region, x.kind, x.rid, x.name[:300], json.dumps(x.tags or {}, sort_keys=True), int(x.here), old.get(x.rid, now), sid) for x in found[:left]])
+            db.executemany("INSERT OR REPLACE INTO resources(org_id, target_id, cloud, account, account_name, region, kind, rid, name, tags, here, first_seen, scan_id, used_state, used_at, used_note) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                           [(org, tid, target["kind"], account, name, x.region, x.kind, x.rid, x.name[:300], json.dumps(x.tags or {}, sort_keys=True), int(x.here), old.get(x.rid, now), sid, *(x.use or ("", None, ""))) for x in found[:left]])
             if len(found) > left:
                 db.execute("INSERT INTO resource_errors(org_id, target_id, account, account_name, region, kind, error) VALUES (?,?,?,?,?,'',?)", (org, tid, account, name, region, f"Only the first {MOST:,} resources of this account are kept."))
             left = max(0, left - len(found))
@@ -276,13 +277,22 @@ def rows(store, org: dict, target: int | None = None, account: str = "", kind: s
         if value:
             where, args = f"{where} AND {column}=?", [*args, value]
     wanted, out = rules(store, org), []
-    for r in store.all(f"SELECT id, target_id, cloud, account, account_name, region, kind, rid, name, tags, here FROM resources WHERE {where} ORDER BY account_name, kind, name, id", *args):
+    for r in store.all(f"SELECT id, target_id, cloud, account, account_name, region, kind, rid, name, tags, here, used_state, used_at, used_note FROM resources WHERE {where} ORDER BY account_name, kind, name, id", *args):
         if text and text.lower() not in (r["name"] + " " + r["rid"] + " " + r["tags"]).lower():
             continue
         r["tags"] = json.loads(r["tags"])
         r["missing"], r["wrong"] = judge(r["tags"], wanted, r["cloud"])
         out.append(r)
     return out
+
+
+def unused(r: dict, want: str) -> bool:
+    """Whether a resource fits a choice: now, idle, unknown, or a number of days without use."""
+    if want in ("now", "idle"):
+        return r["used_state"] == want if want == "now" else r["used_state"] in ("idle", "never")
+    if want == "unknown":
+        return not r["used_state"]
+    return r["used_state"] == "never" and not r["used_at"] or r["used_state"] in ("used", "never") and bool(r["used_at"]) and r["used_at"] < time.time() - int(want) * 86400
 
 
 def own_tags(tags: dict[str, str]) -> dict[str, str]:

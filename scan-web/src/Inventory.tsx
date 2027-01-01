@@ -8,7 +8,7 @@ type Rule = { key: string; values: string[] };
 type Part = { name: string; n: number; missing: number; untagged: number };
 type Data = { resources: number; tagged: number; attached: number; complete: number; missing: number; by_hand: number; rules: (Rule & { missing: number; wrong: number })[]; kinds: (Part & { cloud: Kind })[]; accounts: (Part & { target_id: number; account: string })[];
   keys: { key: string; n: number; values: number; examples: string[] }[]; errors: { kind: string; error: string; accounts: number; regions: number }[]; scanned: boolean; may_tag: boolean };
-type Resource = { id: number; cloud: Kind; account: string; account_name: string; region: string; kind: string; rid: string; name: string; tags: Record<string, string>; missing: string[]; wrong: string[]; here: number };
+type Resource = { id: number; cloud: Kind; account: string; account_name: string; region: string; kind: string; rid: string; name: string; tags: Record<string, string>; missing: string[]; wrong: string[]; here: number; used_state: "now" | "used" | "idle" | "never" | "" | null; used_at: number | null; used_note: string | null };
 type Change = Resource & { status: string; error: string | null };
 type Job = { id: number; at: number; actor: string; file: string; status: string; rows: number; kept: number; tags: number; problems: { row: number; name: string; text: string }[]; n_problems: number; counts: Record<string, number>; changes: Change[];
   accounts: (Where & { cloud: Kind; n: number; who: string })[] };
@@ -23,7 +23,7 @@ function Share({ n, all, label }: { n: number; all: number; label: string }) {
 
 export function Inventory() {
   const [target, setTarget] = useParam("target"), [account, setAccount] = useParam("account");
-  const [kind, setKind] = useParam("kind"), [missing, setMissing] = useParam("missing"), [text, setText] = useParam("text");
+  const [kind, setKind] = useParam("kind"), [missing, setMissing] = useParam("missing"), [text, setText] = useParam("text"), [used, setUsed] = useParam("used");
   const { data, error, reload } = useData(() => Promise.all([get<Data>("/inventory" + of({ target, account })), get<Platforms>("/platforms"), target ? get<{ id: string; name: string }[]>(`/platforms/${target}/accounts`) : [], get<Past[]>("/tags")]), [target, account]);
   const [edit, setEdit] = useState(false);
   const [job, setJob] = useState<Job | null>(null);
@@ -46,7 +46,7 @@ export function Inventory() {
   const open = async (id: number) => { try { setJob(await get(`/tags/${id}`)); } catch (e) { toast((e as Error).message, true); } };
   const pick = (k: string, m: string) => { setKind(k); setMissing(m); document.getElementById("resources")?.scrollIntoView({ behavior: "smooth" }); };
   return (
-    <Page title="Inventory" sub="Every resource found in your cloud accounts, and the tags it has. Each scan updates it.">
+    <Page title="Inventory" sub="Every resource found in your cloud accounts, when it was last used, and the tags it has. Each scan updates it.">
       {clouds.platforms.length > 0 && <div className="filters"><TargetPicker list={clouds} value={target} onChange={(v) => { setAccount(""); setTarget(v); }} />
         {(accounts.length > 1 || account) && <Select aria-label="Account" value={account} options={[["", "All accounts"], ...accounts.map((a): [string, string] => [a.id, a.name])]} onChange={(e) => setAccount(e.target.value)} />}</div>}
       {!d.scanned ? <><Empty title="Nothing has been listed yet" action={<Link to="/platforms" className="btn main">Platforms</Link>}>The next scan of a cloud account lists what is there.</Empty>{d.errors.map((e) => <Notice key={e.kind + e.error} tone="warn">{e.error}</Notice>)}</> : <>
@@ -63,7 +63,7 @@ export function Inventory() {
           <p className="small">{!d.may_tag ? "Adding tags from here is not available for your organisation." : !admin ? "Only an admin can upload it." : "A tag that is there already is never changed."}{d.by_hand > 0 && ` ${count(d.by_hand, "resource")} of these can only be tagged in the cloud's own console.`}</p></section>}
         {!account && d.accounts.length > 1 && <section className="panel"><h2>By account</h2><Parts rows={d.accounts.map((a) => ({ ...a, id: a.target_id + a.account, sub: a.account !== a.name ? a.account : "" }))} what="Account" onPick={(a) => { setTarget(String(a.target_id)); setAccount(a.account); }} /></section>}
         <section className="panel"><h2>By type</h2><Parts rows={d.kinds.map((k) => ({ ...k, id: k.cloud + k.name, sub: clouds.platforms.length > 1 ? KINDS[k.cloud] : "" }))} what="Type" onPick={(k) => pick(k.name, "")} /></section>
-        <Resources key={target + account} at={{ target, account }} kinds={[...new Set(d.kinds.map((k) => k.name))].sort()} rules={d.rules} {...{ kind, setKind, missing, setMissing, text, setText }} tick={data} />
+        <Resources key={target + account} at={{ target, account }} kinds={[...new Set(d.kinds.map((k) => k.name))].sort()} rules={d.rules} {...{ kind, setKind, missing, setMissing, text, setText, used, setUsed }} tick={data} />
         {d.keys.length > 0 && <section className="panel"><details><summary><b>Tags in use</b></summary><div className="scroll"><table className="list tight"><thead><tr><th>Tag</th><th className="num">Resources</th><th className="num">Values</th><th>Most used</th></tr></thead>
           <tbody>{d.keys.map((k) => <tr key={k.key}><td className="wrap"><b>{k.key}</b></td><td className="num">{num(k.n)}</td><td className="num">{num(k.values)}</td><td className="wrap">{k.examples.filter(Boolean).join(", ") || "–"}</td></tr>)}</tbody></table></div></details></section>}
         {past.length > 0 && <section className="panel"><h2>Uploaded files</h2><div className="scroll"><table className="list tight"><thead><tr><th>File</th><th>When</th><th>By</th><th>Result</th></tr></thead>
@@ -81,21 +81,31 @@ function Parts<T extends Part & { id: string; sub: string }>({ rows, what, onPic
     {rows.length > 10 && !all && <Button kind="quiet" onClick={() => setAll(true)}>Show all {num(rows.length)}</Button>}</>;
 }
 
-type Filters = Record<"kind" | "missing" | "text", string> & Record<"setKind" | "setMissing" | "setText", (v: string) => void>;
+/** Days come from the cloud in UTC, so they are shown in UTC too. */
+const utc = (at: number) => new Date(at * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+function LastUse({ r }: { r: Resource }) {
+  const s = r.used_state;
+  const text = s === null ? "Last use: known after the next scan" : s === "now" ? "In use now" : s === "used" ? `Last used ${utc(r.used_at!)}` : s === "idle" ? "Not in use now" : s === "never" ? (r.used_at ? `No use found since ${utc(r.used_at)}` : "No use found") : "Last use: not available";
+  return <p className="use"><span className={"status " + (s === "now" ? "good" : s === "idle" || s === "never" ? "warn" : "off")}>{text}</span>{r.used_note && <span className="small">{r.used_note}</span>}</p>;
+}
+
+type Filters = Record<"kind" | "missing" | "text" | "used", string> & Record<"setKind" | "setMissing" | "setText" | "setUsed", (v: string) => void>;
 function Resources({ at, kinds, rules, tick, ...f }: { at: { target: string; account: string }; kinds: string[]; rules: Rule[]; tick: unknown } & Filters) {
   const [offset, setOffset] = useState(0);
   const [typed, setTyped] = useState(f.text);
   useEffect(() => { const t = setTimeout(() => { if (typed !== f.text) { f.setText(typed); setOffset(0); } }, 300); return () => clearTimeout(t); }, [typed]);
-  useEffect(() => setOffset(0), [f.kind, f.missing]);
-  const filters = { ...at, kind: f.kind, missing: f.missing, text: f.text };
+  useEffect(() => setOffset(0), [f.kind, f.missing, f.used]);
+  const filters = { ...at, kind: f.kind, missing: f.missing, text: f.text, used: f.used };
   const { data, error } = useData(() => get<{ n: number; rows: Resource[] }>("/inventory/resources" + of({ ...filters, offset: String(offset) })), [...Object.values(filters), offset, tick]);
-  const narrow = f.kind || f.missing || f.text;
+  const narrow = f.kind || f.missing || f.text || f.used;
   return <section className="panel" id="resources"><div className="title"><h2>Resources</h2>{data && data.n > 0 && <a className="btn" href={"/internal/inventory.xlsx" + of({ ...filters, missing: f.missing }) + (f.missing ? "" : (of(filters) ? "&" : "?") + "missing=")}>Excel file of this list</a>}</div>
     <div className="filters"><Input aria-label="Search" type="search" placeholder="Name, ID or tag" value={typed} onChange={(e) => setTyped(e.target.value)} />
       <Select aria-label="Type" value={f.kind} options={[["", "All types"], ...kinds.map((k): [string, string] => [k, k])]} onChange={(e) => f.setKind(e.target.value)} />
-      <Select aria-label="Tags" value={f.missing} options={[["", "With and without tags"], ["any", "Missing any mandatory tag"], ["untagged", "Without any tag"], ...rules.map((r): [string, string] => [r.key, `Missing ${r.key}`])]} onChange={(e) => f.setMissing(e.target.value)} /></div>
+      <Select aria-label="Tags" value={f.missing} options={[["", "With and without tags"], ["any", "Missing any mandatory tag"], ["untagged", "Without any tag"], ...rules.map((r): [string, string] => [r.key, `Missing ${r.key}`])]} onChange={(e) => f.setMissing(e.target.value)} />
+      <Select aria-label="Last use" value={f.used} options={[["", "Any last use"], ["now", "In use now"], ["idle", "Not in use, or no use found"], ["30", "Not used for 30 days"], ["90", "Not used for 90 days"], ["unknown", "Last use not available"]]} onChange={(e) => f.setUsed(e.target.value)} /></div>
+    {f.used && f.used !== "now" && <p className="small">{f.used === "unknown" ? "The cloud does not say when these were last used. They can still be in use." : "Ask the owner before you delete something. Some things are used only once a year, such as at the end of a financial year."}</p>}
     {!data ? error ? <Notice>{error}</Notice> : <Loading /> : !data.n ? <p className="none">{narrow ? "Nothing fits these filters." : "Nothing was found."}</p> : <>
-      <ul className="spots things">{data.rows.map((r) => <li key={r.id}><div><b>{r.name}</b> <span className="small">{r.kind}, {r.account_name}{r.region !== "global" && `, ${r.region}`}</span><code className="rid">{r.rid}</code>
+      <ul className="spots things">{data.rows.map((r) => <li key={r.id}><div><b>{r.name}</b> <span className="small">{r.kind}, {r.account_name}{r.region !== "global" && `, ${r.region}`}</span><code className="rid">{r.rid}</code><LastUse r={r} />
         <div className="tags">{Object.entries(r.tags).map(([k, v]) => <span key={k} className={r.wrong.some((w) => w.toLowerCase() === k.toLowerCase()) ? "tag warn" : "tag"}>{k}{v && <>: <b>{v}</b></>}</span>)}{!Object.keys(r.tags).length && <span className="small">No tags</span>}</div>
         {r.missing.length > 0 && <p className="small">Missing: {r.missing.join(", ")}</p>}{r.wrong.length > 0 && <p className="small">Value not allowed: {r.wrong.join(", ")}</p>}</div></li>)}</ul>
       {data.n > 50 && <div className="actions"><Button disabled={!offset} onClick={() => setOffset(offset - 50)}>Previous</Button><span className="small">{num(offset + 1)} to {num(Math.min(offset + 50, data.n))} of {num(data.n)}</span><Button disabled={offset + 50 >= data.n} onClick={() => setOffset(offset + 50)}>Next</Button></div>}</>}</section>;

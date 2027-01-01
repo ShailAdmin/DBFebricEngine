@@ -97,6 +97,10 @@ class Store:
         self.db.row_factory = sqlite3.Row
         self.lock = threading.RLock()
         self.db.executescript("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;" + SCHEMA)
+        there = {r["name"] for r in self.db.execute("PRAGMA table_info(resources)")}
+        for column, kind in (("used_state", "TEXT"), ("used_at", "REAL"), ("used_note", "TEXT")):  # empty until the next scan
+            if column not in there:
+                self.db.execute(f"ALTER TABLE resources ADD COLUMN {column} {kind}")
 
     def all(self, sql: str, *args: Any) -> list[dict]:
         with self.lock:
