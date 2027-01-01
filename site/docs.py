@@ -66,15 +66,15 @@ class Page:
             elif not re.match(r"https?://|mailto:|#", to):
                 return label  # a topic that is not on the website
             return f'<a href="{esc(to)}">{label}</a>'
-        out = []
-        for i, part in enumerate(re.split(r"`([^`]+)`", text)):
-            if i % 2:
-                out.append(f"<code>{esc(part)}</code>")
-            else:
-                part = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", esc(part))
-                out.append(part)
-        # code inside a link label is already HTML here, and the label stays as it is
-        return re.sub(r"(?<!!)\[([^\]]+)\]\(([^)\s]+)\)", link, "".join(out))
+        codes = []  # code is taken out first, because it can hold stars and brackets
+
+        def keep(m):
+            codes.append(f"<code>{esc(m[1])}</code>")
+            return f"\0{len(codes) - 1}\0"
+        text = esc(re.sub(r"`([^`]+)`", keep, text.replace("\0", "")))
+        text = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text)
+        text = re.sub(r"(?<!!)\[([^\]]+)\]\(([^)\s]+)\)", link, text)
+        return re.sub(r"\0(\d+)\0", lambda m: codes[int(m[1])], text)
 
     def blocks(self, lines):
         out, i = [], 0
