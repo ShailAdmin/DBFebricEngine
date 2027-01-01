@@ -280,3 +280,4 @@ dialog .panel.narrow { border: 0; padding: 0; max-width: none; }
 .lines { display: flex; flex-wrap: wrap; gap: .25rem 1.25rem; margin: .6rem 0 0; font-size: .87rem; color: var(--soft); }
 .lines span { display: inline-flex; align-items: center; gap: .45rem; }
 .tally.words dd { font-size: 1.35rem; font-variant-numeric: normal; }
+.use .act { flex-basis: 100%; }

@@ -14,7 +14,7 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import Any, Callable, Iterator
 
-from . import plans, relations, usage
+from . import activity, plans, relations, usage
 from .providers import Failed
 
 log = logging.getLogger("scanfabric")
@@ -33,6 +33,7 @@ class Item:
     created: float | None = None
     size: float | None = None  # in bytes, of what stores data
     size_note: str = ""
+    act: Any = None         # activity.Act, where it is not known when it was last used
 
 
 # ---- the tags that an organisation wants ---------------------------------------------
@@ -188,7 +189,7 @@ def aws_items(p) -> tuple[list[Item], dict[str, str]]:
         # A kind that was listed above is complete. What is only here was deleted a short while ago, or is made by AWS.
         if tags and aws_kind(service, kind) not in listed:
             out.append(Item(arn, aws_kind(service, kind), name, p.region, tags, service in AWS_TAGS))
-    return relations.aws_facts(p, usage.aws(p, out, KEY_TYPES)), errors
+    return relations.aws_facts(p, activity.aws(p, usage.aws(p, out, KEY_TYPES))), errors
 
 
 # ---- Azure ---------------------------------------------------------------------------
@@ -197,11 +198,12 @@ def azure_items(p) -> tuple[list[Item], dict[str, str]]:
     following = lambda got, _: got.get("nextLink")  # noqa: E731
     try:
         able = {f"{ns['namespace']}/{t['resourceType']}".lower() for ns in p.pages(f"{base}/providers?api-version=2021-04-01", "value", following) for t in ns.get("resourceTypes") or [] if "SupportsTags" in (t.get("capabilities") or "")}
-        found = [Item(r["id"], r["type"].removeprefix("Microsoft."), r["name"], r.get("location") or "global", dict(r.get("tags") or {}), created=usage.stamp(r.get("createdTime"))) for r in p.pages(f"{base}/resources?$expand=createdTime&api-version=2021-04-01", "value", following) if not able or r["type"].lower() in able]
+        listed = p.pages(f"{base}/resources?$expand=createdTime,changedTime&api-version=2021-04-01", "value", following)
+        found = [Item(r["id"], r["type"].removeprefix("Microsoft."), r["name"], r.get("location") or "global", dict(r.get("tags") or {}), created=usage.stamp(r.get("createdTime"))) for r in listed if not able or r["type"].lower() in able]
         groups = [Item(r["id"], "Resource group", r["name"], r.get("location") or "global", dict(r.get("tags") or {})) for r in p.pages(f"{base}/resourcegroups?api-version=2021-04-01", "value", following)]
     except Failed as exc:
         return [], {"": str(exc)}
-    return groups + relations.azure_facts(p, usage.azure(p, found)), {}
+    return activity.azure(p, groups + relations.azure_facts(p, usage.azure(p, found)), {r["id"]: usage.stamp(r.get("changedTime")) for r in listed}), {}
 
 
 # ---- Google Cloud ----------------------------------------------------------------------
@@ -234,7 +236,7 @@ def gcp_items(p) -> tuple[list[Item], dict[str, str]]:
         except Exception as exc:
             log.exception("inventory of %s broke in %s", kind, project)
             errors[kind] = f"This stopped with an error ({type(exc).__name__}). Please report it."
-    return relations.gcp_facts(p, usage.gcp(p, out)), errors
+    return relations.gcp_facts(p, activity.gcp(p, usage.gcp(p, out))), errors
 
 
 # ---- keeping -----------------------------------------------------------------------------
@@ -265,8 +267,8 @@ def save(store, sid: int, target: dict, account: str, name: str, results: dict[s
                 db.execute("INSERT INTO resource_errors(org_id, target_id, account, account_name, region, kind, error) VALUES (?,?,?,?,?,?,?)", (org, tid, account, name, region, kind, error))
                 place, args = ("", []) if target["kind"] != "aws" else (" AND region=?", [region])
                 db.execute(f"UPDATE resources SET scan_id=? WHERE target_id=? AND account=?{place}" + (" AND kind=?" if kind else ""), (sid, tid, account, *args, *([kind] if kind else [])))
-            db.executemany("INSERT OR REPLACE INTO resources(org_id, target_id, cloud, account, account_name, region, kind, rid, name, tags, here, first_seen, scan_id, used_state, used_at, used_note, created, size, size_note) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                           [(org, tid, target["kind"], account, name, x.region, x.kind, x.rid, x.name[:300], json.dumps(x.tags or {}, sort_keys=True), int(x.here), old.get(x.rid, now), sid, *(x.use or ("", None, "")), x.created, x.size, x.size_note) for x in found[:left]])
+            db.executemany("INSERT OR REPLACE INTO resources(org_id, target_id, cloud, account, account_name, region, kind, rid, name, tags, here, first_seen, scan_id, used_state, used_at, used_note, created, size, size_note, act_at, act_note) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                           [(org, tid, target["kind"], account, name, x.region, x.kind, x.rid, x.name[:300], json.dumps(x.tags or {}, sort_keys=True), int(x.here), old.get(x.rid, now), sid, *(x.use or ("", None, "")), x.created, x.size, x.size_note, *(x.act or (None, ""))) for x in found[:left]])
             if len(found) > left:
                 db.execute("INSERT INTO resource_errors(org_id, target_id, account, account_name, region, kind, error) VALUES (?,?,?,?,?,'',?)", (org, tid, account, name, region, f"Only the first {MOST:,} resources of this account are kept."))
             left = max(0, left - len(found))
@@ -280,7 +282,7 @@ def rows(store, org: dict, target: int | None = None, account: str = "", kind: s
         if value:
             where, args = f"{where} AND {column}=?", [*args, value]
     wanted, out = rules(store, org), []
-    for r in store.all(f"SELECT id, target_id, cloud, account, account_name, region, kind, rid, name, tags, here, used_state, used_at, used_note, created, size, size_note FROM resources WHERE {where} ORDER BY account_name, kind, name, id", *args):
+    for r in store.all(f"SELECT id, target_id, cloud, account, account_name, region, kind, rid, name, tags, here, used_state, used_at, used_note, act_at, act_note, created, size, size_note FROM resources WHERE {where} ORDER BY account_name, kind, name, id", *args):
         if text and text.lower() not in (r["name"] + " " + r["rid"] + " " + r["tags"]).lower():
             continue
         r["tags"] = json.loads(r["tags"])
