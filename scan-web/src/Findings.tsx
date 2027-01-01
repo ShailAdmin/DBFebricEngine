@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { ago, bytes, type CheckFull, type CheckRow, count, day, get, type Kind, KINDS, type Level, LEVELS, mapOf, num, type Overview as Data, type Platforms, post, utc } from "./api";
+import { ago, bytes, type CheckFull, type CheckRow, count, day, get, type Kind, KINDS, type Level, LEVELS, mapOf, num, type Platforms, post, utc } from "./api";
 import { FixButton } from "./Savings";
-import { Button, Copy, Dialog, Empty, Field, Input, Link, Loading, Notice, Page, Segmented, Select, useCan, useData, useParam, useToast } from "./ui";
+import { Button, Copy, Dialog, Field, Input, Link, Loading, Notice, Page, Segmented, Select, useCan, useData, useParam, useToast } from "./ui";
 
 export const Sev = ({ level }: { level: Level }) => <span className={"sev " + level}>{level[0].toUpperCase() + level.slice(1)}</span>;
 const q = (target: string, account = "") => (target ? `?target=${target}${account ? `&account=${encodeURIComponent(account)}` : ""}` : "");
@@ -11,51 +11,6 @@ export function TargetPicker({ list, value, onChange }: { list: Platforms; value
 }
 export function Reports({ target }: { target: string }) {
   return <><a className="btn" href={"/internal/report.csv" + q(target)}>Spreadsheet</a><a className="btn" href={"/internal/report.html" + q(target)} target="_blank" rel="noreferrer">Report to print</a></>;
-}
-
-// ---- overview ------------------------------------------------------------------
-export function Overview() {
-  const [target, setTarget] = useParam("target");
-  const { data, error } = useData(() => Promise.all([get<Data>("/overview" + q(target)), get<Platforms>("/platforms")]), [target]);
-  const can = useCan();
-  if (!data) return <Page title="Overview">{error ? <Notice>{error}</Notice> : <Loading />}</Page>;
-  const [o, list] = data;
-  if (!list.platforms.length) return <Page title="Overview"><Empty title="Connect what you want to look after" action={can && <Link to="/platforms" className="btn main">Connect a platform</Link>}>Start with a cloud account, a server or a web application. A few minutes later you see what is open, how to close it, and where you can save money. Scans only read, and never change anything.</Empty></Page>;
-  if (o.score === null) return <Page title="Overview"><Empty title="Nothing has been scanned yet" action={<Link to="/platforms" className="btn main">Go to platforms</Link>}>Your platforms are connected. Start a scan to see where you stand.</Empty></Page>;
-  const more = target ? `&target=${target}` : "";
-  return (
-    <Page title="Overview" sub={<>{o.new ? `${count(o.new, "new finding")} in the last 7 days. ` : ""}{o.fixed ? `${num(o.fixed)} fixed in the last 30 days.` : ""}</>} actions={<><TargetPicker list={list} value={target} onChange={setTarget} /><Reports target={target} /></>}>
-      <section className="panel head">
-        <div className="score"><span>Security score</span><b>{o.score}<small> of 100</small></b><span>{o.passed} of {o.passed + o.failed} checks are fine{o.unknown ? `, and ${o.unknown} could not be done` : ""}</span></div>
-        <div className="levels">{LEVELS.map((l) => <Link key={l} to={`/findings?level=${l}${more}`}><Sev level={l} /><b>{num(o.levels[l])}</b></Link>)}</div>
-      </section>
-      <div className="two">
-        <div className="form">
-          <section className="panel"><h2>Fix these first</h2><p className="small">What should be true, and is not yet.</p>
-            {o.first.length ? <ul className="fixes">{o.first.map((c) => <li key={c.id}><Link to={`/findings/${c.id}${q(target)}`}><Sev level={c.severity} /><strong>{c.title}</strong><span>{num(c.open)} open</span></Link></li>)}</ul> : <p className="none">Nothing is open. Well done.</p>}
-            {o.failed > o.first.length && <Link to={"/findings" + q(target)}>All findings</Link>}</section>
-          <section className="panel"><h2>Where it is</h2>
-            {o.worst.length ? <table className="list tight"><thead><tr><th>Account, server or site</th><th className="num">Critical</th><th className="num">High</th><th className="num">All open</th></tr></thead><tbody>{o.worst.map((w) => <tr key={w.target_id + w.account}><td className="wrap"><Link to={`/findings${q(String(w.target_id), w.account)}`} className="strong">{w.account_name}</Link>{w.account !== w.account_name && /^\d{12}$|^[0-9a-f-]{36}$/.test(w.account) && <div className="small">{w.account}</div>}</td><td className="num">{num(w.critical)}</td><td className="num">{num(w.high)}</td><td className="num">{num(w.n)}</td></tr>)}</tbody></table> : <p className="none">Nothing is open.</p>}</section>
-        </div>
-        <div className="form">
-          <section className="panel"><h2>Areas</h2><ul className="areas">{o.areas.map((a) => <li key={a.area}><div>{a.area}<span>{a.good} of {a.all} fine</span></div><div className="bar" role="meter" aria-label={a.area} aria-valuemin={0} aria-valuemax={a.all} aria-valuenow={a.good}><i style={{ width: `${(100 * a.good) / a.all}%` }} /></div></li>)}</ul></section>
-          {o.history.length > 1 && <History rows={o.history} />}
-        </div>
-      </div>
-    </Page>
-  );
-}
-
-function History({ rows }: { rows: Data["history"] }) {
-  const of = (r: Data["history"][0]) => r.critical + r.high;
-  const [on, setOn] = useState(rows.length - 1);
-  const top = Math.max(1, ...rows.map(of));
-  const r = rows[Math.min(on, rows.length - 1)];
-  return (
-    <section className="panel"><h2>Critical and high, scan by scan</h2><p className="small" aria-live="polite">{day(r.at)}: {r.critical} critical and {r.high} high</p>
-      <div className="plot">{rows.map((x, i) => <button key={x.at} type="button" aria-label={`${day(x.at)}: ${of(x)}`} onMouseEnter={() => setOn(i)} onFocus={() => setOn(i)} onMouseLeave={() => setOn(rows.length - 1)}><i style={{ height: `${(100 * of(x)) / top}%` }} /></button>)}</div>
-    </section>
-  );
 }
 
 // ---- all checks -------------------------------------------------------------------

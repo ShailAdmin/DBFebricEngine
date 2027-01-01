@@ -34,7 +34,7 @@ AUDIT = "arn:aws:iam::aws:policy/SecurityAudit"
 # What the checks need and AWS's SecurityAudit policy leaves out. Most are in newer versions of that policy too.
 EXTRA = ["account:GetAlternateContact", "bedrock:GetGuardrail", "bedrock:GetModelInvocationLoggingConfiguration", "bedrock:ListGuardrails", "bedrock:ListKnowledgeBases",
          "cloudwatch:GetMetricStatistics", "cloudwatch:ListMetrics", "cost-optimization-hub:ListEnrollmentStatuses", "cost-optimization-hub:ListRecommendations", "ec2:GetEbsEncryptionByDefault", "ec2:GetSnapshotBlockPublicAccessState", "ecr:GetRegistryScanningConfiguration", "elasticfilesystem:DescribeFileSystems", "iam:ListOrganizationsFeatures",
-         "iam:ListServiceSpecificCredentials", "inspector2:BatchGetAccountStatus", "logs:DescribeDeliveries", "logs:DescribeDeliverySources", "macie2:GetMacieSession",
+         "iam:ListServiceSpecificCredentials", "inspector2:BatchGetAccountStatus", "logs:DescribeDeliveries", "logs:DescribeDeliverySources", "macie2:GetFindings", "macie2:GetMacieSession",
          "organizations:DescribeResourcePolicy", "s3:GetBucketOwnershipControls", "secretsmanager:GetResourcePolicy"]
 DENIED = {"AccessDenied", "AccessDeniedException", "UnauthorizedOperation", "AuthorizationError", "AuthorizationErrorException", "UnauthorizedException", "Client.UnauthorizedOperation"}
 _loader = Loader(include_default_search_paths=True)  # service descriptions are large, so all sessions share them

@@ -5,10 +5,15 @@ import { createRoot } from "react-dom/client";
 import { day, get, outdated, type Kind, post } from "./api";
 import { Account, Audit, Benchmark, Customers, Plan, ServiceSettings, Users } from "./Company";
 import { ConfirmEmail, Enter, PasswordForm } from "./Enter";
-import { CheckPage, Findings, Overview } from "./Findings";
+import { Alerts } from "./Alerts";
+import { CheckPage, Findings } from "./Findings";
+import { Docs } from "./Docs";
+import { Overview } from "./Overview";
+import { StandardPage, Standards } from "./Standards";
 import { Applications } from "./Applications";
 import { Inventory } from "./Inventory";
 import { MapPage } from "./Map";
+import { Protection } from "./Protection";
 import { Connect, PlatformPage, Platforms, Scans } from "./Platforms";
 import { Fixes, Savings } from "./Savings";
 import "./styles.css";
@@ -29,6 +34,10 @@ function screen(path: string, s: Session, reload: () => void) {
   if (area === "platforms") return id === "new" ? <Connect key={sub} kind={sub as Kind} /> : id ? <PlatformPage key={id} id={+id} /> : <Platforms />;
   if (area === "benchmark" && s.org!.cis) return <Benchmark />;
   if (area === "applications") return <Applications />;
+  if (area === "docs") return <Docs key={id} id={id} />;
+  if (area === "alerts") return <Alerts />;
+  if (area === "standards") return id ? <StandardPage key={id} id={id} /> : <Standards />;
+  if (area === "protection") return <Protection />;
   if (area === "map") return <MapPage />;
   if (area === "inventory") return <Inventory />;
   if (area === "savings") return <Savings />;
@@ -76,10 +85,11 @@ function App() {
   if (s.user.must_change) return <main className="bare stack"><h1>Choose your own password</h1><p className="none">You signed in with a temporary password. Pick a new one to continue.</p><PasswordForm label="Set password" onDone={load} /></main>;
   const nav: [string, string, string][] = [["/", "Overview", "home"], ["/findings", "Findings", "list"], ["/platforms", "Platforms", "cloud"]];
   if (s.org!.cis) nav.push(["/benchmark", "CIS Benchmark", "shield"]);
-  nav.push(["/applications", "Applications", "api"], ["/inventory", "Inventory", "database"], ["/savings", "Cost optimisation", "coins"], ["/scans", "Scans", "pulse"]);
+  nav.push(["/alerts", "Cloud alerts", "bell"], ["/standards", "Standards", "flag"], ["/protection", "Security setup", "check"], ["/applications", "Applications", "api"], ["/inventory", "Inventory", "database"], ["/savings", "Cost optimisation", "coins"], ["/scans", "Scans", "pulse"]);
   if (s.org!.fixes) nav.push(["/fixes", "Fixes", "wrench"]);
   if (s.user.role === "admin") { nav.push(["/users", "Users", "users"], ["/audit", "Audit log", "log"]); if (!s.org!.own) nav.push(["/plan", "Plan", "card"]); }
   if (s.user.operator) nav.push(["/customers", "Customers", "inbox"], ["/service", "Service settings", "gear"]);
+  nav.push(["/docs", "Documentation", "book"]);
   return (
     <SessionCtx.Provider value={s}><RoleCtx.Provider value={s.user.role}>
       <div className="shell">
