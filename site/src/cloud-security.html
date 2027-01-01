@@ -131,6 +131,20 @@
   <p class="key">Not every kind of resource is covered. Some kinds on AWS only show if they have a tag, and Google Cloud covers six services. Clouds do not report the last use of everything, such as S3 buckets, and the page then says so.</p>
 </section>
 
+<section class="wrap band access" id="diagrams">
+  <div class="lead">
+    <h2>See how an application fits together</h2>
+    <p>For each application found in your clouds, a diagram shows the way from visitors over load balancers and servers to databases and disks.</p>
+  </div>
+  <figure><img loading="lazy" src="img/security-diagram.webp" width="1500" height="481" alt="A flow diagram: visitors reach a load balancer, which sends requests to two servers, which use a cache, a database and disks."><figcaption>A flow diagram with made-up data. A dashed line means that the settings allow a connection, not that it is used.</figcaption></figure>
+  <div class="facts">
+    <div><h3>A map of connections</h3><p>Open the map of a resource to see what it is connected with, such as its network, access rules and storage.</p></div>
+    <div><h3>Age and size</h3><p>See when a resource was created and how large storage is, where the cloud reports it.</p></div>
+    <div><h3>Pictures to share</h3><p>Save a diagram or map as a picture for your documentation or an audit.</p></div>
+  </div>
+  <p class="key">Connections come from the settings of your resources. We do not watch traffic, so a connection that only your application's code knows does not show. This is a preview, like the cloud scans.</p>
+</section>
+
 <section class="apis" id="permission">
   <div class="wrap">
     <div class="lead">
