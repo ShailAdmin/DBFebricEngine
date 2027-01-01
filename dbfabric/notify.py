@@ -200,7 +200,7 @@ def _microsoft(c: dict, to: str, subject: str, _text: str, page: str) -> None:
 
 
 # ---- writing ----------------------------------------------------------------
-def compose(title: str, facts: list[tuple[str, str]], tables: list[tuple[str, str, str]] | None = None, link: str | None = None, tone: str = "#3d3f8f") -> tuple[str, str]:
+def compose(title: str, facts: list[tuple[str, str]], tables: list[tuple[str, str, str]] | None = None, link: str | None = None, tone: str = "#0a5f68") -> tuple[str, str]:
     """The same email as plain text and as HTML. Everything that comes from a database or a person is escaped."""
     lines = [title, ""] + [f"{k}: {v}" for k, v in facts]
     if tables:
@@ -210,15 +210,15 @@ def compose(title: str, facts: list[tuple[str, str]], tables: list[tuple[str, st
     lines += ["", "An admin chooses who gets these emails, under Notifications in DB Fabric.", "", COMPANY]
     e = html.escape
     cell = "padding:6px 16px 6px 0;vertical-align:top;"
-    rows = "".join(f'<tr><td style="{cell}color:#5d6070;white-space:nowrap">{e(k)}</td><td style="{cell}">{e(v)}</td></tr>' for k, v in facts)
-    more = "".join(f'<tr><td style="{cell}border-top:1px solid #dfe1ea"><b>{e(n)}</b></td><td style="{cell}border-top:1px solid #dfe1ea">{e(s)}'
-                   + (f'<br><span style="color:#5d6070">{e(x)}</span>' if x else "") + "</td></tr>" for n, s, x in tables or [])
-    page = (f'<div style="font:15px/1.5 -apple-system,Segoe UI,Arial,sans-serif;color:#1d1f2b;max-width:640px;margin:0 auto;padding:24px">'
+    rows = "".join(f'<tr><td style="{cell}color:#4f6a72;white-space:nowrap">{e(k)}</td><td style="{cell}">{e(v)}</td></tr>' for k, v in facts)
+    more = "".join(f'<tr><td style="{cell}border-top:1px solid #d5e6e8"><b>{e(n)}</b></td><td style="{cell}border-top:1px solid #d5e6e8">{e(s)}'
+                   + (f'<br><span style="color:#4f6a72">{e(x)}</span>' if x else "") + "</td></tr>" for n, s, x in tables or [])
+    page = (f'<div style="font:15px/1.5 Poppins,-apple-system,Segoe UI,Arial,sans-serif;color:#12343b;max-width:640px;margin:0 auto;padding:24px">'
             f'<h1 style="font-size:20px;line-height:1.3;margin:0 0 16px;padding-left:12px;border-left:4px solid {tone}">{e(title)}</h1>'
             f'<table style="border-collapse:collapse;font-size:15px">{rows}</table>'
             + (f'<table style="border-collapse:collapse;font-size:15px;margin-top:20px;width:100%">{more}</table>' if more else "")
-            + (f'<p style="margin:24px 0"><a href="{e(link)}" style="color:#3d3f8f;font-weight:600">Open in DB Fabric</a></p>' if link else "")
-            + '<p style="color:#5d6070;font-size:13px;margin-top:24px">An admin chooses who gets these emails, under Notifications in DB Fabric.<br>' + e(COMPANY) + "</p></div>")
+            + (f'<p style="margin:24px 0"><a href="{e(link)}" style="color:#0a5f68;font-weight:600">Open in DB Fabric</a></p>' if link else "")
+            + '<p style="color:#4f6a72;font-size:13px;margin-top:24px">An admin chooses who gets these emails, under Notifications in DB Fabric.<br>' + e(COMPANY) + "</p></div>")
     return "\n".join(lines) + "\n", page
 
 
@@ -226,11 +226,11 @@ def letter(title: str, paragraphs: list[str], link: str = "", label: str = "", s
     """A plain message to one person, as text and as HTML."""
     e = html.escape
     text = "\n\n".join([title, *paragraphs, *([f"{label}: {link}"] if link else []), sign]) + "\n"
-    page = ('<div style="font:15px/1.55 -apple-system,Segoe UI,Arial,sans-serif;color:#1d1f2b;max-width:560px;margin:0 auto;padding:24px">'
+    page = ('<div style="font:15px/1.55 Poppins,-apple-system,Segoe UI,Arial,sans-serif;color:#12343b;max-width:560px;margin:0 auto;padding:24px">'
             f'<h1 style="font-size:20px;line-height:1.3;margin:0 0 16px">{e(title)}</h1>' + "".join(f'<p style="margin:0 0 14px">{e(p)}</p>' for p in paragraphs)
-            + (f'<p style="margin:22px 0"><a href="{e(link)}" style="background:#1c2250;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none;font-weight:600">{e(label)}</a></p>'
-               f'<p style="color:#5d6070;font-size:13px;overflow-wrap:anywhere">If the button does not work, open this address: {e(link)}</p>' if link else "")
-            + f'<p style="color:#5d6070;font-size:13px;margin-top:24px">{e(sign)}</p></div>')
+            + (f'<p style="margin:22px 0"><a href="{e(link)}" style="background:#c94b0b;color:#fff;padding:10px 18px;border-radius:8px;text-decoration:none;font-weight:600">{e(label)}</a></p>'
+               f'<p style="color:#4f6a72;font-size:13px;overflow-wrap:anywhere">If the button does not work, open this address: {e(link)}</p>' if link else "")
+            + f'<p style="color:#4f6a72;font-size:13px;margin-top:24px">{e(sign)}</p></div>')
     return text, page
 
 
@@ -255,7 +255,7 @@ class Notifier:
         self.lock = threading.Lock()
 
     # ---- what happened ------------------------------------------------------
-    def emit(self, event: str, title: str, facts: list[tuple[str, str]], path: str = "", tables: list[tuple[str, str, str]] | None = None, tone: str = "#3d3f8f") -> None:
+    def emit(self, event: str, title: str, facts: list[tuple[str, str]], path: str = "", tables: list[tuple[str, str, str]] | None = None, tone: str = "#0a5f68") -> None:
         """Queue an email for everyone who asked for this. Never raises: a notification must not break the work it is about."""
         try:
             c = settings(self.store)
@@ -283,7 +283,7 @@ class Notifier:
         details = settings(self.store)["details"]
         event, words, tone = {"done": ("run_done", "finished", "#2c7a4b"), "partial": ("run_failed", "finished with failed tables", "#b7791f"),
                               "mismatch": ("run_failed", "finished, but the check found a problem", "#b7791f"),
-                              "cancelled": ("run_stopped", "was stopped", "#5d6070")}.get(r["status"], ("run_failed", "failed", "#b3362b"))
+                              "cancelled": ("run_stopped", "was stopped", "#4f6a72")}.get(r["status"], ("run_failed", "failed", "#b3362b"))
         states = json.loads(r["tables"])
         facts = [("From", r["source"]), ("To", r["target"]), ("Rows written", f"{sum(t['written'] for t in states):,}")]
         if r["actor"]:
