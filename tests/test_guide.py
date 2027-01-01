@@ -77,3 +77,11 @@ def test_customers_do_not_see_the_operators_topics(cloud, operator):
     asha = org(cloud, operator, "Asha Foods")
     mine = asha.t.get(f"/o/{asha.slug}/internal/guide").json()
     assert mine and not any(t["operator"] for t in mine)
+
+
+def test_older_safari_can_read_the_built_scripts():
+    """Safari before 16.4 refuses a whole script that has a lookbehind in it, and ignores (width<=900px)."""
+    built = guide.DOCS.parent / "static" / "assets"
+    for file in [*built.glob("*.js"), *built.glob("*.css")]:
+        text = file.read_text("utf-8")
+        assert "(?<!" not in text and "(?<=" not in text and "(width<" not in text, file.name
