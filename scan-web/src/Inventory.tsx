@@ -8,7 +8,7 @@ type Rule = { key: string; values: string[] };
 type Part = { name: string; n: number; missing: number; untagged: number };
 type Data = { resources: number; tagged: number; attached: number; complete: number; missing: number; by_hand: number; rules: (Rule & { missing: number; wrong: number })[]; kinds: (Part & { cloud: Kind })[]; accounts: (Part & { target_id: number; account: string })[];
   keys: { key: string; n: number; values: number; examples: string[] }[]; errors: { kind: string; error: string; accounts: number; regions: number }[]; scanned: boolean; may_tag: boolean };
-type Resource = { id: number; target_id: number; created: number | null; size: number | null; size_note: string | null; cloud: Kind; account: string; account_name: string; region: string; kind: string; rid: string; name: string; tags: Record<string, string>; missing: string[]; wrong: string[]; here: number; used_state: "now" | "used" | "idle" | "never" | "" | null; used_at: number | null; used_note: string | null };
+type Resource = { id: number; target_id: number; created: number | null; size: number | null; size_note: string | null; cloud: Kind; account: string; account_name: string; region: string; kind: string; rid: string; name: string; tags: Record<string, string>; missing: string[]; wrong: string[]; here: number; used_state: "now" | "used" | "idle" | "never" | "" | null; used_at: number | null; used_note: string | null; act_at: number | null; act_note: string | null };
 type Change = Resource & { status: string; error: string | null };
 type Job = { id: number; at: number; actor: string; file: string; status: string; rows: number; kept: number; tags: number; problems: { row: number; name: string; text: string }[]; n_problems: number; counts: Record<string, number>; changes: Change[];
   accounts: (Where & { cloud: Kind; n: number; who: string })[] };
@@ -81,10 +81,10 @@ function Parts<T extends Part & { id: string; sub: string }>({ rows, what, onPic
     {rows.length > 10 && !all && <Button kind="quiet" onClick={() => setAll(true)}>Show all {num(rows.length)}</Button>}</>;
 }
 
-export function LastUse({ r }: { r: Pick<Resource, "used_state" | "used_at" | "used_note"> }) {
+export function LastUse({ r }: { r: Pick<Resource, "used_state" | "used_at" | "used_note" | "act_at" | "act_note"> }) {
   const s = r.used_state;
   const text = s === null ? "Last use: known after the next scan" : s === "now" ? "In use now" : s === "used" ? `Last used ${utc(r.used_at!)}` : s === "idle" ? "Not in use now" : s === "never" ? (r.used_at ? `No use found since ${utc(r.used_at)}` : "No use found") : "Last use: not available";
-  return <p className="use"><span className={"status " + (s === "now" ? "good" : s === "idle" || s === "never" ? "warn" : "off")}>{text}</span>{r.used_note && <span className="small">{r.used_note}</span>}</p>;
+  return <p className="use"><span className={"status " + (s === "now" ? "good" : s === "idle" || s === "never" ? "warn" : "off")}>{text}</span>{r.used_note && <span className="small">{r.used_note}</span>}{(r.act_at || r.act_note) && <span className="small act">{r.act_at && <b>Last activity {utc(r.act_at)}. </b>}{r.act_note}</span>}</p>;
 }
 
 type Filters = Record<"kind" | "missing" | "text" | "used", string> & Record<"setKind" | "setMissing" | "setText" | "setUsed", (v: string) => void>;
@@ -101,12 +101,12 @@ function Resources({ at, kinds, rules, tick, ...f }: { at: { target: string; acc
       <Select aria-label="Type" value={f.kind} options={[["", "All types"], ...kinds.map((k): [string, string] => [k, k])]} onChange={(e) => f.setKind(e.target.value)} />
       <Select aria-label="Tags" value={f.missing} options={[["", "With and without tags"], ["any", "Missing any mandatory tag"], ["untagged", "Without any tag"], ...rules.map((r): [string, string] => [r.key, `Missing ${r.key}`])]} onChange={(e) => f.setMissing(e.target.value)} />
       <Select aria-label="Last use" value={f.used} options={[["", "Any last use"], ["now", "In use now"], ["idle", "Not in use, or no use found"], ["30", "Not used for 30 days"], ["90", "Not used for 90 days"], ["unknown", "Last use not available"]]} onChange={(e) => f.setUsed(e.target.value)} /></div>
-    {f.used && f.used !== "now" && <p className="small">{f.used === "unknown" ? "The cloud does not say when these were last used. They can still be in use." : "Ask the owner before you delete something. Some things are used only once a year, such as at the end of a financial year."}</p>}
+    {f.used && f.used !== "now" && <p className="small">{f.used === "unknown" ? "The cloud does not say when these were last used, and they can still be in use. The last activity is a change that the cloud recorded, which is not the same as use." : "Ask the owner before you delete something. Some things are used only once a year, such as at the end of a financial year."}</p>}
     {!data ? error ? <Notice>{error}</Notice> : <Loading /> : !data.n ? <p className="none">{narrow ? "Nothing fits these filters." : "Nothing was found."}</p> : <>
       <ul className="spots things">{data.rows.map((r) => <li key={r.id}><div><b>{r.name}</b> <span className="small">{r.kind}, {r.account_name}{r.region !== "global" && `, ${r.region}`}</span><code className="rid">{r.rid}</code><LastUse r={r} />
         <p className="small">{r.created ? `Created ${utc(r.created)}` : r.used_state === null ? "Creation date: known after the next scan" : "Creation date: not available"}{r.size !== null && <>. {r.size_note}: <b>{bytes(r.size)}</b></>}</p>
         <div className="tags">{Object.entries(r.tags).map(([k, v]) => <span key={k} className={r.wrong.some((w) => w.toLowerCase() === k.toLowerCase()) ? "tag warn" : "tag"}>{k}{v && <>: <b>{v}</b></>}</span>)}{!Object.keys(r.tags).length && <span className="small">No tags</span>}</div>
-        {r.missing.length > 0 && <p className="small">Missing: {r.missing.join(", ")}</p>}{r.wrong.length > 0 && <p className="small">Value not allowed: {r.wrong.join(", ")}</p>}</div><div className="actions"><Link className="btn" to={mapOf(r.target_id, r.account, r.rid)}>Connections</Link></div></li>)}</ul>
+        {r.missing.length > 0 && <p className="small">Missing: {r.missing.join(", ")}</p>}{r.wrong.length > 0 && <p className="small">Value not allowed: {r.wrong.join(", ")}</p>}</div><div className="actions"><Link className="btn" to={mapOf(r.target_id, r.account, r.rid)}>Flow diagram</Link></div></li>)}</ul>
       {data.n > 50 && <div className="actions"><Button disabled={!offset} onClick={() => setOffset(offset - 50)}>Previous</Button><span className="small">{num(offset + 1)} to {num(Math.min(offset + 50, data.n))} of {num(data.n)}</span><Button disabled={offset + 50 >= data.n} onClick={() => setOffset(offset + 50)}>Next</Button></div>}</>}</section>;
 }
 
