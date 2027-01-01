@@ -20,7 +20,7 @@ import "./styles.css";
 import { Button, Empty, go, Icon, Link, Loading, Notice, type Role, RoleCtx, Toasts, usePath } from "./ui";
 
 export type Session = {
-  version: string; build: string; product: string; company: string; setup: boolean; signup: "open" | "approval" | "closed"; terms: string; privacy: string; preview: Kind[];
+  version: string; build: string; product: string; company: string; setup: boolean; signup: "open" | "approval" | "closed"; fabric: string; terms: string; privacy: string; preview: Kind[];
   user: { email: string; name: string; role: Role; operator: boolean; must_change: boolean } | null;
   org: { name: string; own: boolean; plan: string; state: string; until: number | null; cis: boolean; fixes: boolean; waiting: number } | null;
 };

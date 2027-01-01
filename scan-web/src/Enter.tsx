@@ -11,6 +11,10 @@ export function Enter({ session, path, onDone }: { session: Session; path: strin
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [next, setNext] = useState("");
+  const [product, setProduct] = useState<"scan" | "fabric" | "both">("scan");
+  const [fabricOpen, setFabricOpen] = useState<boolean | null>(null);
+  useEffect(() => { if (way === "signup" && session.fabric) fetch(session.fabric + "/platform/info", { signal: AbortSignal.timeout(8000) }).then((r) => r.json()).then((d: { mode: string }) => setFabricOpen(d.mode !== "closed"), () => setFabricOpen(false)); }, [way, session.fabric]);
+  const elsewhere = way === "signup" && product !== "scan";  // DB Fabric's page signs up for it, and for both
   useEffect(() => { setError(""); if (way === "signup") fetch("/platform/info").then((r) => r.json()).then((d: { plans: PlanRow[] }) => {
     setPlans(d.plans);
     const asked = new URLSearchParams(location.search).get("plan"); // the website's plan buttons
@@ -38,6 +42,9 @@ export function Enter({ session, path, onDone }: { session: Session; path: strin
         <img className="logo" src="/logo.svg" alt={session.company} />
         <h1>{way === "setup" ? "Create the first account" : way === "signup" ? "Create your account" : session.product}</h1>
         <p>{way === "setup" ? "The setup code proves that you control the server. The installer printed it." : way === "signup" ? "You become the first admin of your organisation." : "Sign in to see your findings."}</p>
+        {way === "signup" && session.fabric && <fieldset className="products"><legend>What do you want to use?</legend>{([["scan", session.product, "Find and fix weak spots in clouds, servers and web applications."], ["fabric", "DB Fabric", "Copy data between databases, and serve it through APIs."], ["both", "Both", "One sign-up opens an account in each."]] as const).map(([id, name, about]) =>
+          <label key={id}><input type="radio" name="product" checked={product === id} disabled={id !== "scan" && !fabricOpen} onChange={() => setProduct(id)} /><span><strong>{name}</strong>{id !== "scan" && fabricOpen === false ? "Sign-up is not open yet." : about}</span></label>)}</fieldset>}
+        {elsewhere ? <div className="actions"><a className="btn main" href={`${session.fabric}/signup?product=${product}${product === "both" ? `&scan_plan=${encodeURIComponent(v.plan)}` : ""}`}>Continue</a><Link to="/" className="btn quiet">I have an account</Link></div> : <>
         {way === "setup" && box("code", "Setup code")}
         {fresh && box("company", "Company", { maxLength: 100, autoComplete: "organization" })}
         {fresh && box("name", "Your name", { maxLength: 100, autoComplete: "name" })}
@@ -49,6 +56,7 @@ export function Enter({ session, path, onDone }: { session: Session; path: strin
           {way === "login" && session.signup !== "closed" && <Link to="/signup" className="btn quiet">Create an account</Link>}{way === "signup" && <Link to="/" className="btn quiet">I have an account</Link>}</div>
         {way === "signup" && (session.terms || session.privacy) && <p className="small">By signing up you accept the {session.terms && <a href={session.terms}>terms</a>}{session.terms && session.privacy && " and the "}{session.privacy && <a href={session.privacy}>privacy policy</a>}.</p>}
         {way === "login" && <p className="small">Forgot your password? An admin of your organisation can reset it.</p>}
+        </>}
       </form>}
     </main>
   );

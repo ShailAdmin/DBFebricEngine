@@ -21,11 +21,12 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
-from . import COMPANY, __version__, guide, notify, security
+from . import COMPANY, __version__, guide, link, notify, security
 from .cloud import DAY, LIMITS, SLUG, WEB, Cloud, in_gb, this_month, tidy_limits
 
 log = logging.getLogger("dbfabric.cloud")
 COOKIE = "dbfabric_operator"
+PRODUCTS = {"fabric": "DB Fabric", "scan": "Compliance and Security", "both": "DB Fabric and Compliance and Security"}
 Text = Field("", max_length=2000)
 
 
@@ -51,6 +52,8 @@ class SignupIn(BaseModel):
     email: str = Field(max_length=254)
     phone: str = Field("", max_length=40)
     plan: str = Field("", max_length=40)
+    product: Literal["fabric", "scan", "both"] = "fabric"  # scan is Compliance and Security, see link.py
+    scan_plan: str = Field("", max_length=40)
     website: str = ""  # hidden in the form, so only programs fill it in
 
 
@@ -175,6 +178,8 @@ def create_front(cloud: Cloud) -> FastAPI:
         path, origin = request.url.path, request.headers.get("origin")
         # The company's website may read the plans and send messages. Nothing else can be called from elsewhere.
         welcome = {"Access-Control-Allow-Origin": origin, "Vary": "Origin"} if path in ("/platform/contact", "/platform/plans") and our_site(request, origin) else {}
+        if path == "/platform/info":  # the sign-up page of Compliance and Security asks whether sign-up is open here
+            welcome = {"Access-Control-Allow-Origin": "*"}
         if welcome and request.method == "OPTIONS":
             return Response(None, 204, headers={**welcome, "Access-Control-Allow-Methods": "GET, POST", "Access-Control-Allow-Headers": "Content-Type", "Access-Control-Max-Age": "600"})
         if int(request.headers.get("content-length") or 0) > MAX_BODY:
@@ -186,7 +191,7 @@ def create_front(cloud: Cloud) -> FastAPI:
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "same-origin"
-        response.headers["Content-Security-Policy"] = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; frame-ancestors 'none'; base-uri 'none'"
+        response.headers["Content-Security-Policy"] = f"default-src 'self'; connect-src 'self' {link.scan_url(request)}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; frame-ancestors 'none'; base-uri 'none'"
         if path.startswith("/platform/"):
             response.headers["Cache-Control"] = "no-store"
         return response
@@ -212,10 +217,10 @@ def create_front(cloud: Cloud) -> FastAPI:
         return s["mode"] if not s["confirm_email"] or (cloud.can_mail() and s["public_url"]) else "closed"
 
     @app.get("/platform/info")
-    def info():
+    def info(request: Request):
         s = cloud.settings()
         return {"company": COMPANY, "version": __version__, "mode": sign_up_mode(), "confirm": s["confirm_email"], "email": cloud.can_mail(), "support_email": s["support_email"], "support_phone": s["support_phone"],
-                "terms": s["terms_url"], "privacy": s["privacy_url"]}
+                "terms": s["terms_url"], "privacy": s["privacy_url"], "scan": link.scan_url(request)}
 
     @app.get("/platform/plans")
     def public_plans():
@@ -226,11 +231,13 @@ def create_front(cloud: Cloud) -> FastAPI:
         """Send a link to the address given. Nothing is made before the person has opened it."""
         if sign_up_mode() == "closed":
             raise HTTPException(403, "Signing up is closed at the moment.")
+        if body.product != "fabric" and not link.scan_url(request):
+            raise HTTPException(400, "Compliance and Security cannot be chosen here.")
         slow_down(request, "signup")
         email = notify.address(body.email, "Your email address")
         if any(w in t.lower() for t in (body.company, body.name) for w in ("://", "www.", "<", "\n")):  # these end up in an email
             raise HTTPException(400, "The name cannot hold a web address.")
-        plan = next((p for p in cloud.plans(True) if p["id"] == body.plan), None)
+        plan = next((p for p in cloud.plans(True) if p["id"] == body.plan), None) if body.product != "scan" else None
         if plan and plan["price_month"] is None:
             raise HTTPException(400, f"Write to us about the {plan['name']} plan, so that we can agree on the details.")
         if body.website:
@@ -240,11 +247,12 @@ def create_front(cloud: Cloud) -> FastAPI:
         for _ in range(5):  # so at most four an hour
             asked.failed(f"to {email.lower()}")
         token, now = secrets.token_urlsafe(32), time.time()
-        data = {"company": " ".join(body.company.split()), "name": " ".join(body.name.split()), "phone": body.phone.strip(), "plan": plan["id"] if plan else ""}
+        data = {"company": " ".join(body.company.split()), "name": " ".join(body.name.split()), "phone": body.phone.strip(), "plan": plan["id"] if plan else "",
+                "product": body.product, "scan_plan": body.scan_plan}
         db.run("INSERT INTO signups(token, email, data, created, expires) VALUES (?,?,?,?,?)", security.sha(token), email, json.dumps(data), now, now + 2 * DAY)
         if not cloud.settings()["confirm_email"]:
             return {"ok": True, "token": token}
-        cloud.letter(email, "Confirm your email address", [f"Hello {data['name']}, one more step to open DB Fabric for {data['company']}.", "The link works for 2 days. If you did not sign up, ignore this email."],
+        cloud.letter(email, "Confirm your email address", [f"Hello {data['name']}, one more step to open {PRODUCTS[body.product]} for {data['company']}.", "The link works for 2 days. If you did not sign up, ignore this email."],
                      f"{cloud.settings()['public_url']}/confirm#{token}", "Confirm and choose a password")
         return {"ok": True}
 
@@ -259,6 +267,15 @@ def create_front(cloud: Cloud) -> FastAPI:
             mode, d = sign_up_mode(), json.loads(row["data"])
             if mode == "closed":
                 raise HTTPException(403, "Signing up is closed at the moment.")
+            product = d.get("product", "fabric")
+            if product != "fabric" and not link.scan_url(request):
+                raise HTTPException(400, "Compliance and Security cannot be chosen here.")
+            # Without a confirmed address the other app waits for its operator's approval, whatever its settings say.
+            more = {"scan": link.scan_url(request), "ticket": link.ticket(d["company"], d["name"], row["email"], d["scan_plan"], cloud.settings()["confirm_email"])} if product != "fabric" else {}
+            if product == "scan":
+                db.run("DELETE FROM signups WHERE token=? OR email=? COLLATE NOCASE", digest, row["email"])
+                db.record(row["email"], "Signed up for Compliance and Security", d["company"], client=address(request))
+                return {"mode": mode, "address": "", "username": row["email"], **more}
             if db.one("SELECT count(*) AS n FROM orgs WHERE email=? COLLATE NOCASE", row["email"])["n"] >= 3:
                 raise HTTPException(409, "There are already three organisations with this email address.")
             offered = [p for p in cloud.plans(True) if p["price_month"] is not None]
@@ -274,7 +291,7 @@ def create_front(cloud: Cloud) -> FastAPI:
             cloud.ask("approve", d["name"], row["email"], d["phone"], org.name, plan["id"], "", org.id)
         else:
             cloud.letter(row["email"], f"{org.name} is ready", ["Keep this address. You and your colleagues sign in there. Your user name is " + row["email"] + "."], org.address, "Open DB Fabric")
-        return {"mode": mode, "address": org.prefix, "username": row["email"]}
+        return {"mode": mode, "address": org.prefix, "username": row["email"], **more}
 
     @app.post("/platform/find")
     def find(body: FindIn, request: Request):

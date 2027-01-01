@@ -251,6 +251,8 @@ cd /opt/dbfabric && sudo -u dbfabric-saas env $(sudo grep -v '^#' /etc/dbfabric-
 
 The service runs on one server. Before you take on paying customers, have the terms, privacy policy and prices checked, and ask somebody independent for a security test.
 
+**Together with Compliance and Security.** When the scanner below is on the same server, the sign-up page lets people choose DB Fabric, Compliance and Security, or both. Each can be chosen only while its own **Service settings** take sign-ups. The installers link the two (`deploy/link.sh`), so run both after an update.
+
 ## Compliance and Security
 
 A second, separate application in this repository. It scans clouds, servers and web applications for security problems, and shows for each one why it matters, how to fix it, and a command to do so. It has its own users, database, port (8100) and service (`scanfabric`), and does not need DB Fabric.

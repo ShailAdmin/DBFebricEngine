@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Installs or updates Compliance and Security (service scanfabric) on a Linux VM with systemd.
 # Usage: sudo deploy/install-scanfabric.sh [--host 0.0.0.0] [--port 8100]
-# It is an application of its own: DB Fabric is not needed, and is not touched if it runs here too.
+# It is an application of its own: DB Fabric is not needed, and is not changed if it runs here too, except that
+# its hosted service and this one are linked for sign-up (deploy/link.sh).
 set -euo pipefail
 
 HOST="" PORT=""
@@ -72,6 +73,7 @@ SCANFABRIC_PORT=$PORT
 SCANFABRIC_JOBS=${SCANFABRIC_JOBS:-$([ -n "$SMALL" ] && echo 1 || echo 2)}
 SCANFABRIC_THREADS=${SCANFABRIC_THREADS:-$([ -n "$SMALL" ] && echo 3 || echo 8)}
 CONF
+bash "$SRC/deploy/link.sh" "$PY" "$NAME"
 
 if [ -d /run/systemd/system ]; then
   install -m 644 "$SRC/deploy/scanfabric.service" /etc/systemd/system/scanfabric.service

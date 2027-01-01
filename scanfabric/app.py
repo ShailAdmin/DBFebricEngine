@@ -21,7 +21,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from pydantic import BaseModel, Field
 
-from . import COMPANY, PRODUCT, __version__, alerts, apps, aws, benchmark, dashboard, diagram, fixes, inventory, mail, manual, plans, protection, providers, report, savings, security, server, standards, tagging, web
+from . import COMPANY, PRODUCT, __version__, alerts, apps, aws, benchmark, dashboard, diagram, fixes, inventory, link, mail, manual, plans, protection, providers, report, savings, security, server, standards, tagging, web
 from .checks import ALL, SEVERITIES
 from .engine import OPEN, Engine, examine, narrowed, next_time, summary
 from .providers import KINDS, LABELS, LIMIT, Problem
@@ -56,6 +56,11 @@ class SignupIn(BaseModel):
     email: str = Email
     password: str = Password
     plan: str = Field("", max_length=40)
+
+
+class TicketIn(BaseModel):
+    ticket: str = Field(max_length=4000)
+    password: str = Password
 
 
 class PasswordIn(BaseModel):
@@ -201,10 +206,15 @@ def create_app(store: Store | None = None, clock: bool = True) -> FastAPI:
             # A page on another site cannot send this header, so it cannot act for somebody who is signed in here.
             if path.startswith("/internal") and request.headers.get("x-scanfabric") != "1":
                 return JSONResponse({"detail": "The request did not come from the console."}, 403)
+        fabric = link.fabric_url(request)
+        carried = {"Access-Control-Allow-Origin": fabric, "Vary": "Origin"} if path == "/platform/signup" and fabric else {}  # DB Fabric's page brings a ticket
+        if carried and request.method == "OPTIONS":
+            return Response(None, 204, headers={**carried, "Access-Control-Allow-Methods": "POST", "Access-Control-Allow-Headers": "Content-Type", "Access-Control-Max-Age": "600"})
         r = await call_next(request)
+        r.headers.update(carried)
         r.headers["X-Content-Type-Options"] = "nosniff"
         r.headers["Referrer-Policy"] = "same-origin"
-        r.headers.setdefault("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'")
+        r.headers.setdefault("Content-Security-Policy", f"default-src 'self'; connect-src 'self' {fabric}; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'")
         if request.url.scheme == "https":
             r.headers["Strict-Transport-Security"] = "max-age=31536000"
         if path.startswith("/internal"):
@@ -290,7 +300,7 @@ def create_app(store: Store | None = None, clock: bool = True) -> FastAPI:
     def session(request: Request):
         me, c = security.session_user(store, request.cookies.get(COOKIE)), plans.settings(store)
         org = me and store.one("SELECT * FROM orgs WHERE id=?", me["org_id"])
-        return {"version": __version__, "build": BUILD, "product": PRODUCT, "company": COMPANY, "setup": not store.one("SELECT id FROM users LIMIT 1"), "signup": c["signup"], "terms": c["terms"], "privacy": c["privacy"],
+        return {"version": __version__, "build": BUILD, "product": PRODUCT, "company": COMPANY, "setup": not store.one("SELECT id FROM users LIMIT 1"), "signup": c["signup"], "fabric": link.fabric_url(request), "terms": c["terms"], "privacy": c["privacy"],
                 "user": me and {"email": me["email"], "name": me["name"], "role": me["role"], "operator": bool(me["operator"]), "must_change": bool(me["must_change"])},
                 "org": org and {"name": org["name"], "own": org["plan"] == plans.OWN, "plan": plans.plan(store, org["plan"])["name"], "state": plans.state(org), "until": org["until"], "cis": shows_cis(org), "fixes": may_fix(org), "waiting": store.one("SELECT count(*) AS n FROM orgs WHERE state='waiting' OR wanted<>''")["n"] if me["operator"] else 0}, "preview": [k for k in KINDS if k in c["preview"]]}
 
@@ -393,6 +403,24 @@ def create_app(store: Store | None = None, clock: bool = True) -> FastAPI:
             uid = new_user(store, org, d["email"], d["name"], d["password"], "admin", hashed=True)
         store.record(org, d["email"], "Signed up", d["company"], client(request))
         return uid
+
+    @app.post("/platform/signup")
+    def signup_with_ticket(body: TicketIn, request: Request):
+        """Somebody chose this product, or both, on the sign-up page of DB Fabric. The ticket is from there."""
+        mode, who = plans.settings(store)["signup"], f"signup {client(request)}"
+        if mode == "closed":
+            raise HTTPException(403, "Sign-up is closed at the moment.")
+        if signups.blocked(who):
+            raise HTTPException(429, "Too many attempts. Try again in an hour.")
+        signups.count(who)
+        d = link.read(body.ticket)
+        if not d:
+            raise HTTPException(400, "This sign-up is too old. Sign up again.")
+        if not mail.ADDRESS.fullmatch(d["email"]):
+            raise HTTPException(400, "This is not an email address.")
+        state = "active" if mode == "open" and d["confirmed"] else "waiting"
+        join({"company": d["company"][:100], "name": d["name"][:100], "email": d["email"], "plan": d["plan"], "password": security.hash_password(body.password)}, state, request)
+        return {"state": state}
 
     @app.post("/internal/confirm")
     def confirm(body: dict[str, str], request: Request):

@@ -8,6 +8,7 @@ User=scanfabric
 Group=scanfabric
 WorkingDirectory=/opt/scanfabric
 EnvironmentFile=/etc/scanfabric.env
+EnvironmentFile=-/etc/info-solution-link.env
 ExecStart=/opt/scanfabric/venv/bin/python -m scanfabric serve
 Restart=on-failure
 RestartSec=3
