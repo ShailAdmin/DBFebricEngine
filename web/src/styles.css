@@ -323,3 +323,24 @@ dialog .panel.narrow { border: 0; padding: 0; max-width: none; }
 
 .panel .keybox { flex-wrap: nowrap; } .panel .keybox .field { flex: 1; min-width: 0; } .panel .keybox .btn { margin-top: 27px; flex: none; }
 .nowrap { white-space: nowrap; }
+
+/* The documentation of the app itself */
+.pagehead .how { white-space: nowrap; } .pagehead p:has(.how) { display: flex; flex-wrap: wrap; gap: 2px 14px; }
+.guide .tables { align-content: start; } .guide .tables nav { max-height: calc(100vh - 130px); overflow: auto; margin-inline: -4px; padding: 0 4px 20px; } .guide .tables ul { max-height: none; overflow: visible; margin: 0; padding: 0; }
+.guide .tables h3 { margin: 14px 10px 4px; font-size: .87rem; color: var(--soft); font-weight: 560; } .guide .tables h3:first-child { margin-top: 2px; }
+.guide .tables li a { display: block; padding: 6px 10px; border-radius: 5px; color: inherit; text-decoration: none; }
+.guide .tables li a:hover { background: #1c22500d; } .guide .tables li a.on { background: var(--ink); color: #fff; font-weight: 580; }
+.guide .tables li a.hit { padding: 3px 10px 3px 24px; font-size: .9rem; color: var(--target-ink); }
+.doc { max-width: 74ch; min-width: 0; line-height: 1.6; } .doc > * + * { margin-top: 14px; }
+.doc .doctitle { font-size: 1.6rem; letter-spacing: -.012em; } .doc .lead { font-size: 1.1rem; color: var(--soft); margin-top: 6px; }
+.doc .part { font-size: 1.2rem; margin-top: 34px; scroll-margin-top: 18px; } .doc h4 { font-size: 1rem; margin: 22px 0 0; color: var(--ink); }
+.doc ul, .doc ol { padding-left: 24px; display: grid; gap: 7px; } .doc ul { list-style: disc; } .doc ol { list-style: decimal; } .doc li::marker { color: var(--soft); }
+.doc code { font-family: var(--mono); font-size: .88em; background: var(--target-wash); padding: 1px 5px; border-radius: 4px; overflow-wrap: anywhere; }
+.doc .snippet { display: flex; align-items: flex-start; gap: 8px; background: var(--ink); color: #e9ecfb; border-radius: 8px; padding: 12px 12px 12px 16px; } .doc .snippet pre { flex: 1; min-width: 0; overflow-x: auto; font-family: var(--mono); font-size: .86rem; line-height: 1.6; margin: 0; padding: 4px 0; background: none; color: inherit; }
+.doc img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: 8px; margin-top: 18px; }
+.doc .scroll { border: 1px solid var(--line); border-radius: 8px; background: var(--paper); }
+.onpage { border-left: 3px solid var(--source); padding: 2px 0 2px 16px; } .onpage strong { color: var(--ink); } .doc .onpage ul { list-style: none; padding: 0; margin-top: 6px; gap: 4px; }
+.doc footer { display: flex; justify-content: space-between; gap: 16px; margin-top: 40px; padding-top: 18px; border-top: 1px solid var(--line); }
+.doc footer button { border: 0; background: none; padding: 6px 0; text-align: left; font-weight: 600; color: var(--target-ink); cursor: pointer; } .doc footer button:hover { text-decoration: underline; } .doc footer .next { text-align: right; } .doc footer button span { display: block; font-weight: 400; font-size: .87rem; color: var(--soft); }
+@media (max-width: 900px) { .guide .tables nav { max-height: 240px; } }
+.doc .snippet .btn { color: #e9ecfb; flex: none; min-height: 30px; } .doc .snippet .btn:hover:not(:disabled) { background: #ffffff1f; color: #fff; }

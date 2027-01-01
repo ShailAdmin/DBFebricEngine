@@ -130,7 +130,7 @@ function SsoForm({ saved }: { saved: Sso }) {
         <section className="panel">
           <h2>Microsoft Entra ID (Azure AD)</h2>
           <label className="check"><input type="checkbox" checked={c.enabled} onChange={(e) => set({ enabled: e.target.checked })} />Let people sign in with their Microsoft work account</label>
-          {!org && location.protocol !== "https:" && location.hostname !== "localhost" && <Notice tone="warn">You opened this app over plain HTTP. Microsoft only signs people in to HTTPS addresses, so turn on HTTPS first. The steps are in the README.</Notice>}
+          {!org && location.protocol !== "https:" && location.hostname !== "localhost" && <Notice tone="warn">You opened this app over plain HTTP. Microsoft only signs people in to HTTPS addresses, so turn on HTTPS first. <Link to="/guide/https">See the steps</Link></Notice>}
           <div className="grid">
             {text("tenant", "Directory (tenant) ID", undefined, "00000000-0000-0000-0000-000000000000")}
             {text("client_id", "Application (client) ID", undefined, "00000000-0000-0000-0000-000000000000")}

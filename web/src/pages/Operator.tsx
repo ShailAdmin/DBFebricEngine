@@ -1,6 +1,7 @@
 import { type FormEvent, useEffect, useState } from "react";
 import { ago, type AuditLine, del, get, post, put, when } from "../api";
-import { Button, Confirm, Copy, Dialog, Empty, Field, go, Icon, Input, Link, Loading, Notice, Page, Select, useData, useToast } from "../ui";
+import { Button, Confirm, Copy, Dialog, Empty, Field, go, HelpCtx, Icon, Input, Link, Loading, Notice, Page, Select, useData, useToast } from "../ui";
+import { Guide } from "./Guide";
 import { day, Included, type Limits, money, num, type Payment, type PlanRow, price } from "./Plan";
 
 type Session = { user: string | null; must_change: boolean; setup: boolean; company: string; version: string; waiting: number };
@@ -14,7 +15,8 @@ const Badge = ({ state }: { state: State }) => <span className={"status " + STAT
 const iso = (at: number | null) => (at ? new Date(at * 1000).toISOString().slice(0, 10) : "");
 /** The end of the chosen day. */
 const until = (d: string) => (d ? Date.parse(d + "T23:59:59Z") / 1000 : null);
-const NAV: [string, string, string][] = [["", "Customers", "users"], ["/requests", "Requests", "inbox"], ["/plans", "Plans", "card"], ["/settings", "Service settings", "gear"], ["/operators", "Operators", "key"], ["/audit", "Audit log", "log"]];
+const NAV: [string, string, string][] = [["", "Customers", "users"], ["/requests", "Requests", "inbox"], ["/plans", "Plans", "card"], ["/settings", "Service settings", "gear"], ["/operators", "Operators", "key"], ["/audit", "Audit log", "log"], ["/guide", "Documentation", "help"]];
+const HELP: Record<string, string> = { settings: "hosted-service", operators: "hosted-service", guide: "" };
 
 export function Operator({ path }: { path: string }) {
   const [s, setS] = useState<Session | null>(null);
@@ -41,7 +43,7 @@ export function Operator({ path }: { path: string }) {
         <ul>{NAV.map(([to, label, icon]) => { const on = to === "" ? !area || area === "customers" : path.startsWith(to); return <li key={to}><Link to={"/operator" + to} className={on ? "on" : ""} aria-current={on ? "page" : undefined}><Icon name={icon} />{label}{to === "/requests" && s.waiting > 0 && <span className="count">{s.waiting}</span>}</Link></li>; })}</ul>
         <div className="me"><span className="who"><Icon name="user" /><span className="cut">{s.user}</span></span><button className="plain" onClick={async () => { await post("/logout"); load(); }}>Sign out</button></div>
       </nav>
-      <main id="main">{area === "customers" && id ? <Customer key={id} id={+id} /> : area === "requests" ? <Requests onChanged={load} /> : area === "plans" ? <PlansPage /> : area === "settings" ? <Service /> : area === "operators" ? <Operators me={s.user} /> : area === "audit" ? <Log /> : <Customers />}</main>
+      <main id="main"><HelpCtx.Provider value={HELP[area] === "" ? "" : `/operator/guide/${HELP[area] ?? "customers"}`}>{area === "customers" && id ? <Customer key={id} id={+id} /> : area === "requests" ? <Requests onChanged={load} /> : area === "plans" ? <PlansPage /> : area === "settings" ? <Service /> : area === "operators" ? <Operators me={s.user} /> : area === "audit" ? <Log /> : area === "guide" ? <Guide at="/operator/guide" id={id ?? ""} sub="How to run the service, and what your customers read." /> : <Customers />}</HelpCtx.Provider></main>
     </div>
   );
 }

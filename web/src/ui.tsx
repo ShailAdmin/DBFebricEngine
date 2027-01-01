@@ -100,6 +100,7 @@ const PATHS: Record<string, string> = {
   stop: "M4.500 4.500h7v7h-7z", copy: "M5.500 5.500V3h7.500v7.500h-2.500M3 5.500h7.500V13H3z", check: "M3 8.500l3.200 3L13 4.500", edit: "M3 13l.7-3L10.500 3.200l2.300 2.300L6 12.300z",
   database: "M3 4.200C3 3 5.200 2.200 8 2.200s5 .8 5 2-2.200 2-5 2-5-.8-5-2zM3 4.200v7.600c0 1.200 2.200 2 5 2s5-.8 5-2V4.200M3 8c0 1.200 2.200 2 5 2s5-.8 5-2",
   move: "M2 5h9M8.500 2.500L11 5 8.500 7.500M14 11H5M7.500 8.500L5 11l2.500 2.500", api: "M5.500 3.500L2 8l3.500 4.500M10.500 3.500L14 8l-3.500 4.500", key: "M9.500 9.500a3.300 3.300 0 1 0-3-3L2.500 10.500V13H5v-1.500h1.500V10l.5-.5z",
+  help: "M8 2.500a5.500 5.500 0 1 0 0 11 5.500 5.500 0 0 0 0-11zM6.400 6.500c0-2 3.300-2 3.300 0 0 1.300-1.700 1.300-1.700 2.600M8 11.100v.1",
   book: "M8 4C6.500 3 4.500 2.700 2.500 3v9.500c2-.3 4 0 5.500 1 1.500-1 3.500-1.300 5.500-1V3c-2-.3-4 0-5.500 1zM8 4v9.500",
   log: "M4 2.500h8v11H4zM6 5.500h4M6 8h4M6 10.500h2.500", clock: "M8 2.500a5.500 5.500 0 1 0 0 11 5.500 5.500 0 0 0 0-11zM8 5v3.200l2 1.300",
   pulse: "M2 8.500h2.800L6.500 4l3 8.500 1.700-4H14", gear: "M2.500 4.500h5M11 4.500h2.500M2.500 11.500h2.500M8.500 11.500h5M9.200 3v3M6.800 10v3",
@@ -163,11 +164,14 @@ export function Empty({ title, children, action }: { title: string; children: Re
 export function Loading({ what = "Loading" }: { what?: string }) {
   return <p className="loading"><span className="spin" />{what}…</p>;
 }
+/** Where the documentation of the open page is. Every page shows a link to it. */
+export const HelpCtx = createContext("");
 export function Page({ title, sub, actions, children }: { title: ReactNode; sub?: ReactNode; actions?: ReactNode; children: ReactNode }) {
+  const help = useContext(HelpCtx);
   return (
     <>
       <header className="pagehead">
-        <div><h1>{title}</h1>{sub && <p>{sub}</p>}</div>
+        <div><h1>{title}</h1>{(sub || help) && <p>{sub}{help && <Link to={help} className="how">How this works</Link>}</p>}</div>
         {actions && <div className="actions">{actions}</div>}
       </header>
       {children}

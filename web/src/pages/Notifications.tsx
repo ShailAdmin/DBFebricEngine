@@ -1,6 +1,6 @@
 import { type FormEvent, useEffect, useState } from "react";
 import { get, post, put, when } from "../api";
-import { Button, Dialog, Empty, Field, Input, Loading, Notice, Page, Segmented, Select, useData, useOrg, useToast } from "../ui";
+import { Button, Dialog, Empty, Field, Input, Link, Loading, Notice, Page, Segmented, Select, useData, useOrg, useToast } from "../ui";
 
 type Recipient = { address: string; events: string[] };
 type Settings = {
@@ -94,7 +94,7 @@ function Form({ saved }: { saved: Settings }) {
           {text("username", "User name", undefined, "Leave it empty if your server needs no sign-in.")}
           {secret("password", "Password", c.has_password)}
         </> : <>
-          <p className="help">For companies on Microsoft 365, where signing in to the mail server with a password is being phased out. In Entra ID, give an app registration the Microsoft Graph application permission Mail.Send and grant admin consent. The README shows how to limit it to one mailbox.</p>
+          <p className="help">For companies on Microsoft 365, where signing in to the mail server with a password is being phased out. In Entra ID, give an app registration the Microsoft Graph application permission Mail.Send and grant admin consent. <Link to="/guide/notifications">See each step</Link></p>
           {text("tenant", "Directory (tenant) ID", "00000000-0000-0000-0000-000000000000")}
           {text("client_id", "Application (client) ID", "00000000-0000-0000-0000-000000000000")}
           {secret("client_secret", "Client secret value", c.has_client_secret)}

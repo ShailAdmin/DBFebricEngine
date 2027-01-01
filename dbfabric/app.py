@@ -20,7 +20,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
 
-from . import COMPANY, __version__, backup, directory, docs, notify, profile, schedule, security, serve, sso, sync, verify
+from . import COMPANY, __version__, backup, directory, docs, guide, notify, profile, schedule, security, serve, sso, sync, verify
 from . import types as T
 from .connectors import BY_ID, ENGINES, ConnectorError, explain, open_connector, secret_names
 from .migrate import Runner, build_plans
@@ -1364,6 +1364,18 @@ def create_app(store: Store | None = None) -> FastAPI:
     @app.get("/internal/docs")
     def console_docs(request: Request, _: dict = Depends(user)):
         return described(request, lambda _e: True)
+
+    # ---- how to use this app ---------------------------------------------
+    @app.get("/internal/guide")
+    def read_guide(me: dict = Depends(user)):
+        """Topics about the server are for its own admins. In the hosted service they are on the operator's pages."""
+        return [t for t in guide.topics() if not t["operator"] or not host and me["role"] == "admin"]
+
+    @app.get("/internal/guide/img/{name}")
+    def guide_picture(name: str, _: dict = Depends(user)):
+        if not (file := guide.picture(name)):
+            raise HTTPException(404, "There is no such picture.")
+        return FileResponse(file)
 
     @app.get("/docs/openapi.json")
     def public_docs(request: Request):
