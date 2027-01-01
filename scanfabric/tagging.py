@@ -32,7 +32,7 @@ log = logging.getLogger("scanfabric")
 ROWS, SIZE, LARGEST = 50_000, 10_000_000, 120_000_000
 FIXED = ("Platform", "Account", "Account name", "Region", "Type", "Name", "Resource ID")
 OTHER = "Other tags (not read)"
-USED = "Last used (not read)"
+MADE, LARGE, USED = "Created (not read)", "Size in GB (not read)", "Last used (not read)"
 ACTIONS = sorted({"tag:GetResources", "tag:TagResources", *(a for v in AWS_TAGS.values() for a in v)})
 GCP_RIGHTS = ["compute.addresses.setLabels", "compute.disks.setLabels", "compute.forwardingRules.setLabels", "compute.globalAddresses.setLabels", "compute.globalForwardingRules.setLabels", "compute.images.setLabels", "compute.instances.setLabels",
               "compute.snapshots.setLabels", "storage.buckets.get", "storage.buckets.update", "bigquery.datasets.get", "bigquery.datasets.update"]
@@ -52,7 +52,7 @@ def workbook(found: list[dict], wanted: list[dict]) -> bytes:
         for k, s in style.items():
             setattr(c, k, s)
         return c
-    heads = [*FIXED, *(r["key"] for r in wanted), OTHER, USED]
+    heads = [*FIXED, *(r["key"] for r in wanted), OTHER, MADE, LARGE, USED]
     for i, h in enumerate(heads, 1):
         sheet.column_dimensions[get_column_letter(i)].width = 44 if h in ("Resource ID", OTHER, USED) else 24 if h == "Name" else 18
     sheet.freeze_panes = "A2"
@@ -68,7 +68,7 @@ def workbook(found: list[dict], wanted: list[dict]) -> bytes:
             got = have(r["tags"], rule["key"], r["cloud"])
             mine.add(got and got[0])
             line.append(cell(got[1] if got else "", **({} if got and got[1].strip() else {"fill": fill})))
-        sheet.append([*line, cell(", ".join(f"{k}={v}" for k, v in own_tags(r["tags"]).items() if k not in mine)), cell(last_used(r))])
+        sheet.append([*line, cell(", ".join(f"{k}={v}" for k, v in own_tags(r["tags"]).items() if k not in mine)), cell(f"{dt.datetime.fromtimestamp(r['created'], dt.timezone.utc):%Y-%m-%d}" if r["created"] else ""), cell("" if r["size"] is None else f"{r['size'] / 1024 ** 3:.2f}"), cell(last_used(r))])
     sheet.auto_filter.ref = f"A1:{get_column_letter(len(heads))}{min(len(found), ROWS) + 1}"
     help_ = book.create_sheet("How to use")
     help_.column_dimensions["A"].width = 110

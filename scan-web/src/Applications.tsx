@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
-import { ago, count, get, type Kind, type Level, LEVELS, num, type Platform, type Platforms, post, type Scan, type Summary } from "./api";
+import { ago, count, get, type Kind, type Level, lasting, LEVELS, mapOf, num, type Platform, type Platforms, post, type Scan, type Summary, utc } from "./api";
 import { Sev, TargetPicker } from "./Findings";
 import { running } from "./Platforms";
 import { Button, Dialog, Empty, Link, Loading, Notice, Page, Select, Status, useCan, useData, useParam, useToast } from "./ui";
 
-type App = { id: number; target_id: number; cloud: Kind; account: string; account_name: string; region: string; kind: string; rid: string; name: string; url: string; wide: number; note: string; web_id: number | null;
+type App = { id: number; target_id: number; cloud: Kind; account: string; account_name: string; region: string; kind: string; rid: string; name: string; url: string; wide: number; note: string; since: number | null; since_note: string | null; first_seen: number; web_id: number | null;
   inside: { id: string; title: string; severity: Level }[]; last: Scan | null; summary: Summary | null; every: string };
 type Data = { apps: App[]; errors: { kind: string; error: string; accounts: number }[]; sites: Platform[]; clouds: number; scanned: boolean; left: number | null };
 
@@ -39,9 +39,10 @@ export function Applications() {
         : <section className="panel apps"><h2>In your cloud accounts</h2><ul className="spots">{d.apps.map((a) => <li key={a.id}><div><b>{a.name}</b> <span className="small">{a.kind}, {a.account_name}{a.region !== "global" && `, ${a.region}`}</span>
           <div><a href={a.url} target="_blank" rel="noreferrer">{a.url}</a></div>
           <p className="small">{a.wide ? "Open to the whole internet" : "Not open to everybody, so a check from here may not reach it"}{a.note && `. ${a.note}`}</p>
+          <p className="small">{a.since ? `${a.since_note} ${utc(a.since)} (${lasting(a.since)})` : `The cloud does not say since when it runs. Found here first on ${utc(a.first_seen)}`}</p>
           <Outcome web={a.web_id} last={a.last} summary={a.summary} />
           {a.inside.length > 0 && <details><summary>{count(a.inside.length, "finding")} in its cloud settings</summary><ul className="plain">{a.inside.map((f) => <li key={f.id}><Sev level={f.severity} /> <Link to={`/findings/${f.id}?target=${a.target_id}`}>{f.title}</Link></li>)}</ul></details>}</div>
-          <div className="actions">{a.web_id && a.summary && <Link className="btn" to={`/findings?target=${a.web_id}`}>Findings</Link>}{can && !running(a.last) && <Button kind={a.web_id ? undefined : "main"} onClick={() => setAsk([a])}>{a.web_id ? "Check again" : "Check"}</Button>}{a.web_id && <Link className="btn quiet" to={`/platforms/${a.web_id}`}>Settings</Link>}</div></li>)}</ul></section>}
+          <div className="actions"><Link className="btn" to={mapOf(a.target_id, a.account, a.rid)}>Diagrams</Link>{a.web_id && a.summary && <Link className="btn" to={`/findings?target=${a.web_id}`}>Findings</Link>}{can && !running(a.last) && <Button kind={a.web_id ? undefined : "main"} onClick={() => setAsk([a])}>{a.web_id ? "Check again" : "Check"}</Button>}{a.web_id && <Link className="btn quiet" to={`/platforms/${a.web_id}`}>Settings</Link>}</div></li>)}</ul></section>}
       {!target && <section className="panel apps"><h2>Other web applications</h2>{d.sites.length ? <ul className="spots">{d.sites.map((s) => <li key={s.id}><div><b>{s.name}</b><div><a href={s.config.url} target="_blank" rel="noreferrer">{s.config.url}</a></div>{s.proven ? <Outcome web={s.id} last={s.last} summary={s.summary} /> : <span className="status warn">Waits for proof</span>}</div><div className="actions"><Link className="btn" to={`/platforms/${s.id}`}>Open</Link></div></li>)}</ul> : <p className="none">Applications elsewhere, such as in your own data centre, can be checked too. You prove first that the site is yours.</p>}
         {can && <div className="actions"><Link to="/platforms/new/web" className="btn">Add a site</Link><Link to="/platforms/new/server" className="btn">Check the software on a server</Link></div>}</section>}
       {ask && <Check apps={ask} left={d.left} onClose={() => setAsk(null)} onDone={() => { setAsk(null); reload(); }} />}

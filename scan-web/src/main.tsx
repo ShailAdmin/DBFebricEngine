@@ -8,6 +8,7 @@ import { ConfirmEmail, Enter, PasswordForm } from "./Enter";
 import { CheckPage, Findings, Overview } from "./Findings";
 import { Applications } from "./Applications";
 import { Inventory } from "./Inventory";
+import { MapPage } from "./Map";
 import { Connect, PlatformPage, Platforms, Scans } from "./Platforms";
 import { Fixes, Savings } from "./Savings";
 import "./styles.css";
@@ -28,6 +29,7 @@ function screen(path: string, s: Session, reload: () => void) {
   if (area === "platforms") return id === "new" ? <Connect key={sub} kind={sub as Kind} /> : id ? <PlatformPage key={id} id={+id} /> : <Platforms />;
   if (area === "benchmark" && s.org!.cis) return <Benchmark />;
   if (area === "applications") return <Applications />;
+  if (area === "map") return <MapPage />;
   if (area === "inventory") return <Inventory />;
   if (area === "savings") return <Savings />;
   if (area === "fixes" && s.org!.fixes) return <Fixes />;
