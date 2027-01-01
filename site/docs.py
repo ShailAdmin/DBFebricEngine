@@ -22,6 +22,14 @@ def slug(text):
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
 
 
+def size(path):
+    """Width and height to show a PNG at. Screenshots are taken with two pixels for each one on the page."""
+    head = path.read_bytes()[:24]
+    if head[:8] != b"\x89PNG\r\n\x1a\n":
+        return ""
+    return f' width="{int.from_bytes(head[16:20], "big") // 2}" height="{int.from_bytes(head[20:24], "big") // 2}"'
+
+
 class Topic:
     def __init__(self, product, path):
         lines = path.read_text("utf-8").strip().splitlines()
@@ -95,7 +103,7 @@ class Page:
                 i += 1
             elif m := re.match(r"!\[([^\]]*)\]\(img/([\w.-]+)\)\s*$", line):
                 if (self.folder / "img" / m[2]).exists():
-                    out.append(f'<figure><img loading="lazy" src="img/docs-{self.product}/{esc(m[2])}" alt="{esc(m[1])}"></figure>')
+                    out.append(f'<figure><img loading="lazy" src="img/docs-{self.product}/{esc(m[2])}" alt="{esc(m[1])}"{size(self.folder / "img" / m[2])}></figure>')
                 i += 1
             elif line.lstrip().startswith("|") and i + 1 < len(lines) and re.match(r"\s*\|[\s:|-]+\|\s*$", lines[i + 1]):
                 def cells(row):
