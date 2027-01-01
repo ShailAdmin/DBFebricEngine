@@ -16,6 +16,10 @@ To go live:
 
 The footer shows the company's name, registered office, CIN, phone, email and a contact person on every page. Rule 26 of the Companies (Incorporation) Rules, 2014 asks for these on the home page.
 
+## Documentation
+
+The Documentation section is made from the files that the apps show too, in `dbfabric/docs` and `scanfabric/docs`. Change the text there, not here. `docs.py` explains the format. Topics for whoever runs the service, marked with `<!-- operator -->`, stay off the website, and so does any topic that names CIS. Without these files, the section and its link are left out.
+
 ## Put it on the server
 
 ```bash

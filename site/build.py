@@ -16,6 +16,8 @@ import sys
 from pathlib import Path
 from urllib.parse import quote
 
+import docs
+
 HERE = Path(__file__).resolve().parent
 SRC = HERE / "src"
 PAGES = {
@@ -147,18 +149,24 @@ def main():
             return extra.get(m[1], values.get(m[1]))
         return re.sub(r"\{\{(\w+)\}\}", one, text)
 
-    for name, (title, description) in PAGES.items():
-        body = fill((SRC / name).read_text("utf-8"), {})
+    guides, pictures = docs.pages()
+    for product, folder in pictures:
+        shutil.copytree(folder, out / "img" / f"docs-{product}")
+    pages = [(name, title, description, fill((SRC / name).read_text("utf-8"), {}), "") for name, (title, description) in PAGES.items()]
+    for name, title, description, body, product in pages + guides:
         full = title if ":" in title else f"{title} | {s['company']}"
-        mine = name in SCANNER
-        nav = "\n    ".join(f'<a href="{link.removeprefix(name)}">{label}</a>' for link, label in (SCAN_NAV if mine else NAV))
+        mine = name in SCANNER or product == "security"
+        menu = list(SCAN_NAV if mine else NAV)
+        if guides:
+            menu.insert(-1, (f"docs.html#{product or 'security'}" if mine else "docs.html", "Documentation"))
+        nav = "\n    ".join(f'<a href="{link.removeprefix(name)}">{label}</a>' for link, label in menu)
         page = fill(layout, {"nav": nav, "signin": values["scan_url" if mine else "app_url"], "signup": scan_signup() if mine else signup(),
-                             "on_fabric": ' aria-current="true"' if name in ("index.html", "signup.html") else "", "on_scanner": ' aria-current="true"' if mine else "",
+                             "on_fabric": ' aria-current="true"' if name in ("index.html", "signup.html") or product == "fabric" else "", "on_scanner": ' aria-current="true"' if mine else "",
                              "title": esc(full), "description": esc(description), "body": body,
                              "path": "" if name == "index.html" else name, "home": "" if name == "index.html" else "index.html"})
         (out / name).write_text(page, "utf-8")
     (out / "robots.txt").write_text("User-agent: *\nDisallow: /\n" if s["test"] else f"User-agent: *\nAllow: /\nSitemap: https://{s['domain']}/sitemap.xml\n")
-    urls = "".join(f"<url><loc>https://{esc(s['domain'])}/{'' if n == 'index.html' else n}</loc></url>" for n in PAGES if n not in ("404.html", "signup.html", "cloud-security-signup.html"))
+    urls = "".join(f"<url><loc>https://{esc(s['domain'])}/{'' if n == 'index.html' else n}</loc></url>" for n in [p[0] for p in pages + guides] if n not in ("404.html", "signup.html", "cloud-security-signup.html"))
     (out / "sitemap.xml").write_text(f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>\n')
     print(f"Website written to {out}" + (" (test version)" if s["test"] else ""))
 

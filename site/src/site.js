@@ -107,6 +107,15 @@
   }; });
   if (picks.length) choose(picks[0].dataset.find);
 
+  const topic = $("#find-topic"), book = all("[data-words]");
+  if (topic) topic.oninput = () => {
+    const words = topic.value.trim().toLowerCase().split(/\s+/);
+    let n = 0;
+    book.forEach((li) => { li.hidden = !words.every((w) => li.dataset.words.includes(w)); n += !li.hidden; });
+    $("#topics-found").textContent = !topic.value.trim() ? "" : n ? `${n} found` : "No topic found. Try another word, or write to us.";
+  };
+  if (matchMedia("(max-width: 820px)").matches) all(".topics").forEach((d) => { d.open = false; });
+
   if ($(".plans")) {
     let term = "month", cur = "inr";
     const prices = () => {
