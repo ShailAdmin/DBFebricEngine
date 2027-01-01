@@ -87,6 +87,9 @@ NAMES = {("ec2", "instance"): "EC2 instance", ("ec2", "volume"): "EBS volume", (
          ("cloudformation", "stack"): "CloudFormation stack", ("route53", "hostedzone"): "Route 53 zone", ("apigateway", ""): "API Gateway"}
 
 
+KEY_TYPES = {"keyTypes": ["RSA_1024", "RSA_2048", "RSA_3072", "RSA_4096", "EC_prime256v1", "EC_secp384r1", "EC_secp521r1"]}  # AWS only lists some certificates otherwise
+
+
 def split_arn(arn: str) -> tuple[str, str, str]:
     """(service, type, name)"""
     parts = arn.split(":", 5)
@@ -151,7 +154,7 @@ def _aws(p) -> dict[str, Callable[[], Iterator[tuple]]]:
            "ECR repository": plain("ecr", "describe_repositories", "repositories", "repositoryArn", "repositoryName"), "SNS topic": plain("sns", "list_topics", "Topics", "TopicArn", "-"), "SQS queue": queues, "KMS key": keys,
            "Log group": plain("logs", "describe_log_groups", "logGroups", "arn", "logGroupName"), "Secret": plain("secretsmanager", "list_secrets", "SecretList", "ARN", "Name"),
            "EFS file system": plain("efs", "describe_file_systems", "FileSystems", "FileSystemArn", "Name"), "ElastiCache cluster": plain("elasticache", "describe_cache_clusters", "CacheClusters", "ARN", "CacheClusterId"),
-           "CloudWatch alarm": plain("cloudwatch", "describe_alarms", "MetricAlarms", "AlarmArn", "AlarmName"), "Certificate": plain("acm", "list_certificates", "CertificateSummaryList", "CertificateArn", "DomainName", Includes={"keyTypes": ["RSA_1024", "RSA_2048", "RSA_3072", "RSA_4096", "EC_prime256v1", "EC_secp384r1", "EC_secp521r1"]}),
+           "CloudWatch alarm": plain("cloudwatch", "describe_alarms", "MetricAlarms", "AlarmArn", "AlarmName"), "Certificate": plain("acm", "list_certificates", "CertificateSummaryList", "CertificateArn", "DomainName", Includes=KEY_TYPES),
            "Step Functions workflow": plain("stepfunctions", "list_state_machines", "stateMachines", "stateMachineArn", "name"),
            "S3 bucket": lambda: ((b["arn"], b["Name"]) for b in p.whole.buckets() if b["region"] == p.region)}
     if p.region == "us-east-1":  # where AWS keeps what belongs to no region

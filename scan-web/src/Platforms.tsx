@@ -16,6 +16,7 @@ const DAYS: [string, string][] = ["Monday", "Tuesday", "Wednesday", "Thursday", 
 const LIMIT = { aws: "accounts", azure: "accounts", gcp: "accounts", server: "servers", web: "apps" } as const;
 const running = (s: Scan | null) => !!s && (s.status === "queued" || s.status === "running");
 
+export { running };
 export const Preview = ({ kind }: { kind: Kind }) => (useContext(SessionCtx)?.preview.includes(kind) ? <span className="tag new" title="Tested against simulated accounts so far. Compare the first results with the provider's console.">Preview</span> : null);
 
 /** Loads again every few seconds while a scan runs. */
@@ -222,7 +223,7 @@ function AzureSteps({ whole, subscription }: { whole: boolean; subscription: str
     <h3>Good to know</h3><p>{whole && "New subscriptions are included in the next scan by themselves. "}The secret ends after one year. Create a new one before that, and enter it under Edit.</p></section>;
 }
 
-const APIS = "cloudresourcemanager compute iam storage bigquery container sqladmin pubsub logging orgpolicy".split(" ").map((a) => `${a}.googleapis.com`).join(" ");
+const APIS = "cloudresourcemanager compute iam storage bigquery container sqladmin pubsub run appengine logging orgpolicy".split(" ").map((a) => `${a}.googleapis.com`).join(" ");
 function GoogleSteps({ whole, project }: { whole: boolean; project: string }) {
   const [org, setOrg] = useState("");
   const roles = ["roles/viewer", "roles/iam.securityReviewer", ...(whole ? ["roles/resourcemanager.organizationViewer"] : [])].join(" ");
@@ -253,6 +254,7 @@ export function PlatformPage({ id }: { id: number }) {
   const s = p.last, busy = running(s);
   return (
     <Page title={p.name} sub={<span className="row"><State p={p} />{KINDS[p.kind]}</span>} actions={can && <>
+      {p.config.app && <Link to="/applications" className="btn">Applications</Link>}
       {p.kind !== "server" && (busy ? <Button icon="stop" onClick={() => act(`/scans/${s!.id}/cancel`, "The scan is stopping")}>Stop</Button> : <Button kind="main" icon="play" disabled={p.kind === "web" && !p.proven} onClick={() => act(`/platforms/${id}/scan`, "")}>Scan now</Button>)}
       {p.kind !== "server" && <><Button onClick={() => setAsk("plan")}>Schedule</Button><Button onClick={() => setAsk("edit")}>Edit</Button></>}<Button kind="quiet" onClick={() => setAsk("delete")}>Remove</Button></>}>
       {p.kind === "web" && !p.proven && p.proof && <section className="panel stack"><h2>Prove that {p.config.host} is yours</h2><p>Do one of the two, then press the button. Leave it in place, because it is looked for again before every scan.</p>
@@ -272,7 +274,7 @@ export function PlatformPage({ id }: { id: number }) {
         {p.kind === "azure" && <div><dt>Directory</dt><dd>{p.config.tenant}<span>{p.config.whole ? "All subscriptions" : p.config.subscription}</span></dd></div>}
         {p.kind === "gcp" && <div><dt>Service account</dt><dd>{p.config.email}<span>{p.config.whole ? "The whole organisation" : p.config.project}</span></dd></div>}
         {p.kind === "server" && <div><dt>System</dt><dd>{p.config.system}<span>Kernel {p.config.kernel}. Reports every night, unless the script was started with --once.</span></dd></div>}
-        {p.kind === "web" && <div><dt>Address</dt><dd>{p.config.url}{p.proven && <span>Ownership proven on {day(p.proven)}</span>}</dd></div>}
+        {p.kind === "web" && <div><dt>Address</dt><dd>{p.config.url}{p.config.app ? <span>Runs in the account {p.config.app.account}, which proves that it is yours</span> : p.proven && <span>Ownership proven on {day(p.proven)}</span>}</dd></div>}
         {p.kind !== "server" && <div><dt>Schedule</dt><dd>{p.schedule.every ? `Every ${p.schedule.every === "week" ? DAYS[p.schedule.day ?? 0][1] : "day"} at ${p.schedule.hour}:00` : "Only when you start it"}{p.next_run && <span>Next on {when(p.next_run)}</span>}</dd></div>}
         <div><dt>Added</dt><dd>{day(p.created)}<span>{p.created_by}</span></dd></div></dl></section>
       {ask === "plan" && <Plan p={p} daily={!!data.limits.daily} onClose={() => setAsk("")} onDone={() => { setAsk(""); toast("Schedule saved"); reload(); }} />}
