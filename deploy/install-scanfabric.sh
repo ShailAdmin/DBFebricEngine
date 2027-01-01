@@ -55,6 +55,8 @@ echo "Installing the app with $PY..."
 rm -rf "$APP/scanfabric.new"
 cp -r "$SRC/scanfabric" "$APP/scanfabric.new"
 find "$APP/scanfabric.new" -name __pycache__ -prune -exec rm -rf {} +
+# Which version this is, for the console. Git refuses a folder of another user unless it is told that the folder is fine.
+git -c safe.directory="$SRC" -C "$SRC" log -1 --format='%h, %cs' > "$APP/scanfabric.new/BUILD" 2>/dev/null || rm -f "$APP/scanfabric.new/BUILD"
 rm -rf "$APP/scanfabric"
 mv "$APP/scanfabric.new" "$APP/scanfabric"
 chmod -R a+rX "$APP"
@@ -90,7 +92,7 @@ fi
 CODE="$(cd "$APP" && SCANFABRIC_DATA=$DATA runuser -u "$NAME" -- venv/bin/python -m scanfabric setup-code)"
 IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
 echo
-echo "Compliance and Security by Info Solution Pvt Ltd is installed."
+echo "Compliance and Security by Info Solution Pvt Ltd is installed.$([ ! -f "$APP/scanfabric/BUILD" ] || echo " Version: $(cat "$APP/scanfabric/BUILD")")"
 echo "Open:       http://${IP:-SERVER-ADDRESS}:$PORT  (from outside, use the server's public address)"
 echo "Setup code: $CODE"
 echo

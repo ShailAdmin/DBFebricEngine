@@ -69,8 +69,10 @@ def https(p):
 @check("certificate", "The certificate is valid and has time left", "critical", TLS, why="With a certificate that browsers do not trust, visitors see a warning, or learn to click it away.",
        fix=["Renew the certificate, and check that the server sends the whole chain.", "Set up automatic renewal."], cli="sudo certbot renew", link="https://letsencrypt.org/docs/")
 def certificate(p):
+    context = ssl.create_default_context()
+    context.check_hostname = p.own_name
     try:
-        raw, _ = shake(p, ssl.create_default_context())
+        raw, _ = shake(p, context)
     except ssl.SSLCertVerificationError as exc:
         yield bad(p.host, f"Browsers do not accept the certificate: {exc.verify_message}.")
         return

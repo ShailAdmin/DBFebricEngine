@@ -21,7 +21,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from pydantic import BaseModel, Field
 
-from . import COMPANY, PRODUCT, __version__, aws, benchmark, fixes, inventory, mail, plans, providers, report, savings, security, server, tagging, web
+from . import COMPANY, PRODUCT, __version__, apps, aws, benchmark, fixes, inventory, mail, plans, providers, report, savings, security, server, tagging, web
 from .checks import ALL, SEVERITIES
 from .engine import OPEN, Engine, examine, narrowed, next_time, summary
 from .providers import KINDS, LABELS, LIMIT, Problem
@@ -30,6 +30,7 @@ from .store import Store
 log = logging.getLogger("scanfabric")
 STATIC = Path(__file__).parent / "static"
 COOKIE = "scanfabric"
+BUILD = (Path(__file__).parent / "BUILD").read_text().strip() if (Path(__file__).parent / "BUILD").is_file() else ""  # the installer writes it
 Password = Field(min_length=10, max_length=200)
 Email = Field(min_length=5, max_length=200)
 
@@ -275,7 +276,7 @@ def create_app(store: Store | None = None, clock: bool = True) -> FastAPI:
     @app.get("/health")
     def health():
         store.one("SELECT 1")
-        return {"ok": True, "version": __version__}
+        return {"ok": True, "version": __version__, "build": BUILD}
 
     @app.get("/platform/info")
     def info():
@@ -286,7 +287,7 @@ def create_app(store: Store | None = None, clock: bool = True) -> FastAPI:
     def session(request: Request):
         me, c = security.session_user(store, request.cookies.get(COOKIE)), plans.settings(store)
         org = me and store.one("SELECT * FROM orgs WHERE id=?", me["org_id"])
-        return {"version": __version__, "product": PRODUCT, "company": COMPANY, "setup": not store.one("SELECT id FROM users LIMIT 1"), "signup": c["signup"], "terms": c["terms"], "privacy": c["privacy"],
+        return {"version": __version__, "build": BUILD, "product": PRODUCT, "company": COMPANY, "setup": not store.one("SELECT id FROM users LIMIT 1"), "signup": c["signup"], "terms": c["terms"], "privacy": c["privacy"],
                 "user": me and {"email": me["email"], "name": me["name"], "role": me["role"], "operator": bool(me["operator"]), "must_change": bool(me["must_change"])},
                 "org": org and {"name": org["name"], "own": org["plan"] == plans.OWN, "plan": plans.plan(store, org["plan"])["name"], "state": plans.state(org), "until": org["until"], "cis": shows_cis(org), "fixes": may_fix(org), "waiting": store.one("SELECT count(*) AS n FROM orgs WHERE state='waiting' OR wanted<>''")["n"] if me["operator"] else 0}, "preview": [k for k in KINDS if k in c["preview"]]}
 
@@ -758,6 +759,50 @@ def create_app(store: Store | None = None, clock: bool = True) -> FastAPI:
         threading.Thread(target=go, name=f"tags-{jid}", daemon=True).start()
         return {"ok": True}
 
+    # ---- running applications ------------------------------------------------------------------------
+    @app.get("/internal/applications")
+    def applications(target: int | None = None, account: str = "", me: dict = Depends(reader)):
+        tid = chosen(target, me)
+        out = []
+        for a in apps.rows(store, me["org_id"], tid, account):
+            # what the scan of the cloud account says about the same load balancer, function or API
+            inside = [dict(r) for r in store.all("SELECT check_id, severity FROM findings WHERE org_id=? AND target_id=? AND account=? AND state='open' AND accepted IS NULL AND (resource=? OR resource=?)", me["org_id"], a["target_id"], a["account"], a["rid"], a["rid"].rsplit("/", 1)[-1])]
+            w = a["web_id"] and platform(a["web_id"], me)
+            out.append({**a, "inside": [{"id": f["check_id"], "title": ALL[f["check_id"]].title, "severity": SEVERITIES[f["severity"]]} for f in inside if f["check_id"] in ALL],
+                        "last": shown_scan(store.one("SELECT * FROM scans WHERE target_id=? ORDER BY id DESC LIMIT 1", a["web_id"])) if w else None, "summary": summary(store, me["org_id"], a["web_id"]) if w else None, "every": json.loads(w["schedule"]).get("every", "") if w else ""})
+        where, args = narrowed(me["org_id"], tid, account)
+        with store.lock:
+            errors = [dict(r) for r in store.db.execute(f"SELECT kind, error, count(DISTINCT account) AS accounts FROM application_errors WHERE {where} GROUP BY kind, error ORDER BY accounts DESC LIMIT 12", args)]
+        sites = [shown_platform(t, me) for t in store.all("SELECT * FROM targets WHERE org_id=? AND kind='web' ORDER BY name", me["org_id"])] if not tid else []
+        return {"apps": out, "errors": errors, "sites": [s for s in sites if not s["config"].get("app")], "clouds": store.one("SELECT count(*) AS n FROM targets WHERE org_id=? AND kind IN ('aws','azure','gcp')", me["org_id"])["n"],
+                "scanned": bool(store.one("SELECT 1 FROM scans s JOIN targets t ON t.id=s.target_id WHERE s.org_id=? AND s.status='done' AND t.kind IN ('aws','azure','gcp') LIMIT 1", me["org_id"])), "left": plans.room(store, me["org"], "apps")}
+
+    @app.post("/internal/applications/check")
+    def check_applications(body: IdsIn, me: dict = Depends(maintainer)):
+        """Look at applications from outside. The first time, each becomes a web application of this organisation."""
+        plans.need_active(me["org"])
+        started, problems = 0, []
+        known = {a["id"]: a for a in apps.rows(store, me["org_id"])}
+        for a in (known[i] for i in dict.fromkeys(body.ids) if i in known):
+            try:
+                with store.lock:
+                    web_id = a["web_id"]
+                    if not web_id:
+                        plans.need_room(store, me["org"], "apps")
+                        cloud = platform(a["target_id"], me)
+                        web_id = store.run("INSERT INTO targets(org_id, kind, name, config, secrets, token, proven, size, schedule, next_run, created, created_by) VALUES (?,'web',?,?,?,?,?,1,?,?,?,?)", me["org_id"], a["name"][:100], json.dumps(apps.as_target(a)), store.seal({}), secrets.token_hex(20), time.time(),
+                                           cloud["schedule"], next_time(json.loads(cloud["schedule"])), time.time(), me["email"])
+                        store.run("UPDATE applications SET web_id=? WHERE id=?", web_id, a["id"])
+                        note(me, "Application added", f"{a['name']}, {a['url']}")
+                engine.start(platform(web_id, me), me["email"])
+                started += 1
+            except Problem as exc:
+                problems.append(f"{a['name']}: {exc}")
+        if not started:
+            raise HTTPException(400, problems[0] if problems else "These applications are not there any more.")
+        note(me, "Applications checked", f"{started} started")
+        return {"started": started, "problems": problems}
+
     # ---- the benchmark -----------------------------------------------------------------------
     def with_cis(me: dict = Depends(reader)) -> dict:
         if not shows_cis(me["org"]):
@@ -801,7 +846,7 @@ def create_app(store: Store | None = None, clock: bool = True) -> FastAPI:
         good = store.one("SELECT finished, summary FROM scans WHERE target_id=? AND status='done' ORDER BY id DESC LIMIT 1", t["id"])
         config = json.loads(t["config"])
         return {**{k: t[k] for k in ("id", "kind", "name", "size", "created", "created_by", "next_run", "proven")}, "config": config, "schedule": json.loads(t["schedule"]), "last": shown_scan(last), "last_good": good and good["finished"],
-                "summary": summary(store, me["org_id"], t["id"]) if good else None, "proof": web.proof(config["host"], t["token"]) if t["kind"] == "web" and security.ROLES.index(me["role"]) else None}
+                "summary": summary(store, me["org_id"], t["id"]) if good else None, "proof": web.proof(config["host"], t["token"]) if t["kind"] == "web" and not config.get("app") and security.ROLES.index(me["role"]) else None}
 
     @app.get("/internal/platforms")
     def all_platforms(me: dict = Depends(reader)):
@@ -918,7 +963,7 @@ def create_app(store: Store | None = None, clock: bool = True) -> FastAPI:
     @app.post("/internal/platforms/{tid}/prove")
     def prove(tid: int, me: dict = Depends(maintainer)):
         t = platform(tid, me)
-        if t["kind"] != "web":
+        if t["kind"] != "web" or "app" in json.loads(t["config"]):
             raise HTTPException(400, "Only web applications need a proof.")
         if throttle.blocked(f"prove {me['org_id']}"):
             raise HTTPException(429, "Too many attempts. Wait 15 minutes and try again.")

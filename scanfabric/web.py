@@ -169,6 +169,7 @@ class WebPlace(Place):
     def __init__(self, config: dict, own: bool):
         super().__init__(config["host"], config["host"], "web", ("account",))
         self.start, self.host, self.own, self.count = config["url"], config["host"], own, 0
+        self.own_name = config.get("own_name", True)  # false when the name belongs to the cloud, and no certificate can be for it
         self.gate = threading.Lock()
 
     def same(self, url: str) -> bool:
@@ -252,7 +253,7 @@ class WebPlace(Place):
 
 
 def places(config: dict, secrets: dict, external_id: str, own: bool, limit: int | None = None):
-    if not proven(config, config["token"], own):
+    if not config["sure"] and not proven(config, config["token"], own):
         raise Problem("The proof that this site is yours was not found any more, so nothing was scanned. Put the DNS record or the file back.")
 
     def enter():
