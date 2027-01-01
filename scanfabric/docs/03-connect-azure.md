@@ -1,8 +1,6 @@
 # Connect Microsoft Azure
 Let this service read the settings of one subscription, or of all subscriptions in your directory.
 
-Azure is marked **Preview**: compare the first results with the Azure portal.
-
 ## Set it up
 1. Open **Platforms** and press **Connect** under Microsoft Azure.
 2. Choose one subscription or **All subscriptions**. For all of them you need to be Global Administrator. The page then shows one more step, which lets you give access to all subscriptions.

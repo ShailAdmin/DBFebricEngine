@@ -1,8 +1,6 @@
 # Connect Google Cloud
 Let this service read the settings of one project, or of all projects in your organisation.
 
-Google Cloud is marked **Preview**: compare the first results with the Google Cloud console.
-
 ## Set it up
 1. Open **Platforms** and press **Connect** under Google Cloud.
 2. Choose one project or the whole organisation. For the whole organisation you need to be Organization Administrator, and enter the ID of the organisation.

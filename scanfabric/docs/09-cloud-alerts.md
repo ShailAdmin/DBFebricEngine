@@ -3,6 +3,8 @@ Read the findings of GuardDuty, Security Hub, Defender for Cloud and similar ser
 
 ![Cloud alerts with the state of each service](img/cloud-alerts.png)
 
+This section is still a **preview**: compare the first results with the console of your cloud.
+
 ## Which services are read
 | Cloud | Services |
 | --- | --- |
