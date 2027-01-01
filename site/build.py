@@ -162,6 +162,18 @@ def main():
 
     guides, pictures = docs.pages()
     written = {product for *_, product in guides}
+    picks = "".join(f'<div><h3>{esc(docs.PRODUCTS[product][0])}</h3><ul>'
+                    + "".join(f'<li><a href="{g[0]}">{esc(g[1].split(" | ")[0])}</a></li>' for g in [g for g in guides if g[4] == product][:5]) + "</ul></div>"
+                    for product in PARTS if product in written)
+    values["guides"] = f"""<section class="wrap band" id="guides">
+  <div class="lead">
+    <h2>Step-by-step guides for every page</h2>
+    <p>Read how to set up and use each part before you sign up. The same guides are inside the apps.</p>
+  </div>
+  <div class="reads">{picks}</div>
+  <p class="actions"><a class="btn" href="docs.html">See all {len(guides) - 1} guides</a></p>
+</section>""" if guides else ""
+    values["docs_link"] = '<li><a href="docs.html">Documentation</a></li>' if guides else ""
     for product in PARTS:
         values[f"{product}_docs"] = f'<a href="docs.html#{product}">Documentation</a>' if product in written else ""
     for product, folder in pictures:
