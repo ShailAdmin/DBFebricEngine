@@ -280,3 +280,8 @@ def test_page_of_an_account(desk):
     got = ann.get(f"/internal/platforms/{tid}/account", params={"id": "1" * 12}).json()
     assert got["cis"] is None and got["controls"] == [] and got["open"][0]["cis"] == [] and got["benchmark"] == ""
     assert ann.get(f"/internal/platforms/{tid}/accounts").json()[0]["cis"] is None
+
+
+def test_an_open_page_learns_about_an_update(desk):
+    page = desk.boss.get("/").text
+    assert "/assets/" + desk.boss.get("/internal/session").headers["x-console"] + '"' in page

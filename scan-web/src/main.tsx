@@ -2,7 +2,7 @@ import "@fontsource-variable/schibsted-grotesk";
 import "@fontsource-variable/spline-sans-mono";
 import { createContext, StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { day, get, type Kind, post } from "./api";
+import { day, get, outdated, type Kind, post } from "./api";
 import { Account, Audit, Benchmark, Customers, Plan, ServiceSettings, Users } from "./Company";
 import { ConfirmEmail, Enter, PasswordForm } from "./Enter";
 import { CheckPage, Findings, Overview } from "./Findings";
@@ -11,7 +11,7 @@ import { Inventory } from "./Inventory";
 import { Connect, PlatformPage, Platforms, Scans } from "./Platforms";
 import { Fixes, Savings } from "./Savings";
 import "./styles.css";
-import { Empty, go, Icon, Link, Loading, Notice, type Role, RoleCtx, Toasts, usePath } from "./ui";
+import { Button, Empty, go, Icon, Link, Loading, Notice, type Role, RoleCtx, Toasts, usePath } from "./ui";
 
 export type Session = {
   version: string; build: string; product: string; company: string; setup: boolean; signup: "open" | "approval" | "closed"; terms: string; privacy: string; preview: Kind[];
@@ -41,6 +41,11 @@ function screen(path: string, s: Session, reload: () => void) {
   return <Empty title="This page does not exist" action={<Link to="/" className="btn">Go to the overview</Link>}>The address may be old, or your role does not include it.</Empty>;
 }
 
+function Updated() {
+  const [is, set] = useState(outdated);
+  useEffect(() => { const on = () => set(true); window.addEventListener("outdated", on); return () => window.removeEventListener("outdated", on); }, []);
+  return is ? <div className="notice info updated"><span>This service was updated. Reload the page to see what is new.</span><Button onClick={() => location.reload()}>Reload</Button></div> : null;
+}
 function Standing({ s }: { s: Session }) {
   const o = s.org!, act = s.user!.role === "admin" ? <Link to="/plan">Choose a plan</Link> : "Ask an admin of your organisation.";
   if (o.state === "waiting") return <Notice tone="info">Your organisation waits for approval. You can look around, and scans work after that.</Notice>;
@@ -83,7 +88,7 @@ function App() {
           <div className="me"><Link to="/account" className={path === "/account" ? "on" : ""}><Icon name="user" /><span className="cut">{s.user.name}</span></Link><button className="plain" onClick={async () => { await post("/logout"); go("/"); load(); }}>Sign out</button></div>
           {s.build && <p className="build">Version {s.build}</p>}
         </nav>
-        <main id="main"><Standing s={s} />{screen(path, s, load)}</main>
+        <main id="main"><Updated /><Standing s={s} />{screen(path, s, load)}</main>
       </div>
     </RoleCtx.Provider></SessionCtx.Provider>
   );
