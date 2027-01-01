@@ -128,13 +128,13 @@
     <div><h3>Fill the gaps in Excel</h3><p>Download the missing tags as an Excel file, fill it in and upload it. An admin checks a preview and confirms it.</p></div>
     <div><h3>Existing tags stay</h3><p>Only missing tags are added. Adding them is off at first: we have to allow it, and you have to give a permission for it and turn it on for each account.</p></div>
   </div>
-  <p class="key">Not every kind of resource is covered. Some kinds on AWS only show if they have a tag, and Google Cloud covers six services. Clouds do not report the last use of everything, such as S3 buckets, and the page then says so.</p>
+  <p class="key">Not every kind of resource is covered. Some kinds on AWS only show if they have a tag, and Google Cloud covers six services. Clouds do not report the last use of everything, such as S3 buckets. The page then shows the last activity that the cloud recorded, which is usually a change and not a use, or says that nothing is available.</p>
 </section>
 
 <section class="wrap band access" id="diagrams">
   <div class="lead">
     <h2>See how an application fits together</h2>
-    <p>For each application found in your clouds, a diagram shows the way from visitors over load balancers and servers to databases and disks.</p>
+    <p>Every resource in the inventory has a flow diagram. For an application, it shows the way from visitors over load balancers and servers to databases and disks.</p>
   </div>
   <figure><img loading="lazy" src="img/security-diagram.webp" width="1500" height="481" alt="A flow diagram: visitors reach a load balancer, which sends requests to two servers, which use a cache, a database and disks."><figcaption>A flow diagram with made-up data. A dashed line means that the settings allow a connection, not that it is used.</figcaption></figure>
   <div class="facts">
