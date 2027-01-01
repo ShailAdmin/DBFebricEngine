@@ -369,7 +369,7 @@ class AwsPlace(Place):
             out = []
             for b in self.all("s3", "list_buckets", "Buckets", MaxBuckets=1000):
                 at = b.get("BucketRegion") or self.get("s3", "get_bucket_location", Bucket=b["Name"]).get("LocationConstraint") or HOME
-                out.append({"Name": b["Name"], "region": "eu-west-1" if at == "EU" else at, "arn": f"arn:aws:s3:::{b['Name']}"})
+                out.append({"Name": b["Name"], "region": "eu-west-1" if at == "EU" else at, "arn": f"arn:aws:s3:::{b['Name']}", "made": b.get("CreationDate")})
             return out
         return self.once("buckets", ask)
 

@@ -56,6 +56,11 @@ CREATE TABLE IF NOT EXISTS resources (id INTEGER PRIMARY KEY, org_id INTEGER NOT
   region TEXT NOT NULL, kind TEXT NOT NULL, rid TEXT NOT NULL, name TEXT NOT NULL, tags TEXT NOT NULL, here INTEGER NOT NULL, first_seen REAL NOT NULL, scan_id INTEGER NOT NULL, UNIQUE (target_id, account, rid));
 CREATE INDEX IF NOT EXISTS resources_by_org ON resources(org_id, account, rid);
 CREATE TABLE IF NOT EXISTS resource_errors (org_id INTEGER NOT NULL, target_id INTEGER NOT NULL REFERENCES targets(id) ON DELETE CASCADE, account TEXT NOT NULL, account_name TEXT NOT NULL, region TEXT NOT NULL, kind TEXT NOT NULL, error TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS resource_links (org_id INTEGER NOT NULL, target_id INTEGER NOT NULL REFERENCES targets(id) ON DELETE CASCADE, account TEXT NOT NULL, a TEXT NOT NULL, b TEXT NOT NULL, what TEXT NOT NULL, flow INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS links_by_account ON resource_links(target_id, account);
+CREATE TABLE IF NOT EXISTS link_ends (org_id INTEGER NOT NULL, target_id INTEGER NOT NULL REFERENCES targets(id) ON DELETE CASCADE, account TEXT NOT NULL, rid TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, region TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS ends_by_account ON link_ends(target_id, account);
+CREATE TABLE IF NOT EXISTS link_errors (org_id INTEGER NOT NULL, target_id INTEGER NOT NULL REFERENCES targets(id) ON DELETE CASCADE, account TEXT NOT NULL, region TEXT NOT NULL, kind TEXT NOT NULL, error TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS applications (id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL, target_id INTEGER NOT NULL REFERENCES targets(id) ON DELETE CASCADE, cloud TEXT NOT NULL, account TEXT NOT NULL, account_name TEXT NOT NULL,
   region TEXT NOT NULL, kind TEXT NOT NULL, rid TEXT NOT NULL, name TEXT NOT NULL, url TEXT NOT NULL, wide INTEGER NOT NULL, note TEXT NOT NULL, names TEXT NOT NULL, first_seen REAL NOT NULL, scan_id INTEGER NOT NULL,
   web_id INTEGER REFERENCES targets(id) ON DELETE SET NULL, UNIQUE (target_id, account, rid, url));
@@ -97,10 +102,12 @@ class Store:
         self.db.row_factory = sqlite3.Row
         self.lock = threading.RLock()
         self.db.executescript("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;" + SCHEMA)
-        there = {r["name"] for r in self.db.execute("PRAGMA table_info(resources)")}
-        for column, kind in (("used_state", "TEXT"), ("used_at", "REAL"), ("used_note", "TEXT")):  # empty until the next scan
-            if column not in there:
-                self.db.execute(f"ALTER TABLE resources ADD COLUMN {column} {kind}")
+        # Columns that came later. They are empty until the next scan.
+        for table, columns in (("resources", {"used_state": "TEXT", "used_at": "REAL", "used_note": "TEXT", "created": "REAL", "size": "REAL", "size_note": "TEXT"}), ("applications", {"since": "REAL", "since_note": "TEXT"})):
+            there = {r["name"] for r in self.db.execute(f"PRAGMA table_info({table})")}
+            for column, kind in columns.items():
+                if column not in there:
+                    self.db.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
 
     def all(self, sql: str, *args: Any) -> list[dict]:
         with self.lock:

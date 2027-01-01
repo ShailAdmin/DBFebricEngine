@@ -274,3 +274,9 @@ dialog .panel.narrow { border: 0; padding: 0; max-width: none; }
 .apps .tally { display: flex; flex-wrap: wrap; gap: .25rem .9rem; margin: .35rem 0 0; }
 .updated { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; margin-bottom: 1rem; }
 .use { display: flex; flex-wrap: wrap; align-items: baseline; gap: .1rem .75rem; margin: .3rem 0; }
+.diagram { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.diagram svg { display: block; margin: 0 auto; }
+.diagram a:hover rect:first-child { stroke: #4450d6; } .diagram a:focus-visible { outline: none; } .diagram a:focus-visible rect:first-child { stroke: #4450d6; stroke-width: 2.5; }
+.lines { display: flex; flex-wrap: wrap; gap: .25rem 1.25rem; margin: .6rem 0 0; font-size: .87rem; color: var(--soft); }
+.lines span { display: inline-flex; align-items: center; gap: .45rem; }
+.tally.words dd { font-size: 1.35rem; font-variant-numeric: normal; }
