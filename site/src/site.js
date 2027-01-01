@@ -48,13 +48,13 @@
       const box = $("#loom").getBoundingClientRect();
       const at = (el) => { const r = el.getBoundingClientRect(); return [r.left - box.left, r.right - box.left, r.top - box.top + r.height / 2]; };
       const a = at($(".from .pane"))[1], b = at($(".to .pane"))[0], bend = (b - a) * .55;
-      let s = `<defs><linearGradient id="w" gradientUnits="userSpaceOnUse" x1="${a}" x2="${b}" y1="0" y2="0"><stop offset="0" stop-color="#e0930c"/><stop offset="1" stop-color="#4450d6"/></linearGradient></defs>`;
+      let s = `<defs><linearGradient id="w" gradientUnits="userSpaceOnUse" x1="${a}" x2="${b}" y1="0" y2="0"><stop offset="0" stop-color="#e8651d"/><stop offset="1" stop-color="#0b6a74"/></linearGradient></defs>`;
       columns.forEach((c, i) => {
         const to = $(`#out [data-i="${i}"]`);
         if (!to) return;
         const y1 = at($(`#cols [data-i="${i}"]`))[2], y2 = at(to)[2];
         // a hair of slope keeps the gradient from vanishing on flat lines
-        s += `<path pathLength="1" class="${drawn ? "" : "draw"}" stroke="url(#w)" d="M${a} ${y1}C${a + bend} ${y1} ${b - bend} ${y2 + .01} ${b} ${y2 + .01}"/><circle cx="${a}" cy="${y1}" r="6.5" fill="#e0930c"/><circle cx="${b}" cy="${y2}" r="6.5" fill="#4450d6"/>`;
+        s += `<path pathLength="1" class="${drawn ? "" : "draw"}" stroke="url(#w)" d="M${a} ${y1}C${a + bend} ${y1} ${b - bend} ${y2 + .01} ${b} ${y2 + .01}"/><circle cx="${a}" cy="${y1}" r="6.5" fill="#e8651d"/><circle cx="${b}" cy="${y2}" r="6.5" fill="#0b6a74"/>`;
       });
       $("#wires").innerHTML = s;
     };

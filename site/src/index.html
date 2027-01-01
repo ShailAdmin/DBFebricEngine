@@ -1,63 +1,75 @@
-<section class="hero open">
-  <svg class="threads" viewBox="0 0 1440 700" preserveAspectRatio="xMidYMax slice" aria-hidden="true"><defs><linearGradient id="t" gradientUnits="userSpaceOnUse" x1="100" x2="1300" y1="0" y2="0"><stop offset="0" stop-color="#f7a81b"/><stop offset=".5" stop-color="#e08c9a"/><stop offset="1" stop-color="#929bff"/></linearGradient></defs><path pathLength="1" d="M-20 590C720 640 690 276 1460 234"/><path pathLength="1" d="M-20 601C734 646 706 90 1460 30"/><path pathLength="1" d="M-20 612C748 652 722 462 1460 438"/><path pathLength="1" d="M-20 623C762 658 738 152 1460 98"/><path pathLength="1" d="M-20 634C776 664 754 586 1460 574"/><path pathLength="1" d="M-20 645C790 670 770 338 1460 302"/><path pathLength="1" d="M-20 656C804 676 786 524 1460 506"/><path pathLength="1" d="M-20 667C818 682 802 214 1460 166"/><path pathLength="1" d="M-20 678C832 688 818 400 1460 370"/></svg>
-  <div class="wrap">
-    <div class="say">
-      <h1>Software that moves your data and checks your security</h1>
-      <p>{{company}} makes two products. Use one of them or both. Each has its own account and plans, and you can start free.</p>
+<section class="hero">
+  <div class="wrap front">
+    <div>
+      <h1>Data integration and cloud security for your organisation</h1>
+      <p>{{company}} makes software that moves data between your databases, and software that finds and explains security problems.</p>
       <p class="actions"><a class="btn main" href="#products">See our products</a><a class="btn" href="#company">Write to us</a></p>
     </div>
-    <div class="stage" aria-hidden="true">
-      <img src="img/security-overview.webp" width="1505" height="925" alt="">
-      <img src="img/mapping.webp" width="898" height="488" alt="">
-    </div>
+    <img src="img/drawing.svg" width="820" height="635" alt="A drawing of databases, servers and a laptop, joined to a shield in the middle.">
   </div>
 </section>
+<dl class="wrap nums">
+  <div><dt>products, each with a free plan</dt><dd>2</dd></div>
+  <div><dt>database engines tested on real servers</dt><dd>{{n_engines}}</dd></div>
+  <div><dt>security checks with steps to fix</dt><dd>{{n_checks}}</dd></div>
+  {{n_guides}}
+</dl>
 
 <section class="wrap band" id="products">
-  <div class="lead">
-    <h2>Our products</h2>
-    <p>Two separate applications that you open in the browser. There is nothing to install for DB Fabric or for cloud scans.</p>
-  </div>
+  <div class="mid"><h2>Our products</h2><p>Use one of them or both. Each has its own account and plans.</p></div>
   <div class="offer">
-    <article class="from">
-      <a class="shot" href="db-fabric.html" tabindex="-1"><img src="img/mapping.webp" width="898" height="488" alt="Seven columns of a customers table, each joined by a line to a column of the target table."></a>
+    <article>
+      <h3><svg class="ic" aria-hidden="true"><use href="img/icons.svg#database"/></svg>DB Fabric</h3>
       <div class="pane">
-        <h3>DB Fabric</h3>
         <p>Copy the tables and columns you choose from one database engine to another, and serve the same data as an API.</p>
-        <ul>
-          <li>Copy once, on a schedule or live</li>
-          <li>Rename, combine or mask values on the way</li>
-          <li>Define your own API endpoints without code</li>
-        </ul>
+        <ul><li>Copy once, on a schedule or live</li><li>Rename, combine or mask values on the way</li><li>Define your own API endpoints without code</li></ul>
         <p class="cost">{{from_price}}</p>
         <p class="actions"><a class="btn main" href="db-fabric.html">See DB Fabric</a><a class="btn" href="{{signup_free}}">Start free</a></p>
         <p class="more"><a href="db-fabric.html#pricing">Plans and prices</a>{{fabric_docs}}<a href="{{app_url}}">Sign in</a></p>
       </div>
     </article>
-    <article class="to">
-      <a class="shot" href="cloud-security.html" tabindex="-1"><img src="img/security-overview.webp" width="1505" height="925" alt="A security score, the open findings by severity, and scores for five security standards."></a>
+    <article class="second">
+      <h3><svg class="ic" aria-hidden="true"><use href="img/icons.svg#shield-check"/></svg>Compliance and Security</h3>
       <div class="pane">
-        <h3>Compliance and Security</h3>
         <p>Find weak spots in your cloud accounts, Linux servers and web applications, and get the steps to fix each one.</p>
-        <ul>
-          <li>AWS, Azure and Google Cloud, as a preview for now</li>
-          <li>The most serious problems first</li>
-          <li>Scores for ISO 27001, PCI DSS and three more, which are not a certification</li>
-        </ul>
+        <ul><li>AWS, Azure and Google Cloud, as a preview for now</li><li>Linux servers and web applications</li><li>Steps to fix each problem, most serious first</li></ul>
         <p class="cost">{{scan_from_price}}</p>
-        <p class="actions"><a class="btn main" href="cloud-security.html">See Compliance and Security</a><a class="btn" href="{{scan_signup_free}}">Start free</a></p>
+        <p class="actions"><a class="btn main" href="cloud-security.html">See the product</a><a class="btn" href="{{scan_signup_free}}">Start free</a></p>
         <p class="more"><a href="cloud-security.html#pricing">Plans and prices</a>{{security_docs}}<a href="{{scan_url}}">Sign in</a></p>
       </div>
     </article>
   </div>
-  <p class="key">The pictures show made-up data. {{tax_note}}</p>
+  <p class="key">{{tax_note}}</p>
+</section>
+
+<section class="wrap band tint" id="uses">
+  <div class="mid"><h2>What you can do with them</h2></div>
+  <div class="cards">
+    <div class="card"><i><svg class="ic" aria-hidden="true"><use href="img/icons.svg#shuffle"/></svg></i><h3>Move data</h3><p>Copy tables and columns from one database engine to another.</p></div>
+    <div class="card"><i><svg class="ic" aria-hidden="true"><use href="img/icons.svg#refresh-cw"/></svg></i><h3>Keep it in sync</h3><p>Copy changes on a schedule, or within seconds with live sync.</p></div>
+    <div class="card"><i><svg class="ic" aria-hidden="true"><use href="img/icons.svg#braces"/></svg></i><h3>Publish APIs</h3><p>Serve your data as JSON at an address you define.</p></div>
+    <div class="card"><i><svg class="ic" aria-hidden="true"><use href="img/icons.svg#cloud"/></svg></i><h3>Check your clouds</h3><p>Look for weak settings in AWS, Azure and Google Cloud, as a preview.</p></div>
+    <div class="card"><i><svg class="ic" aria-hidden="true"><use href="img/icons.svg#server"/></svg></i><h3>Check your servers</h3><p>Find missing updates and open ports on Linux servers.</p></div>
+    <div class="card"><i><svg class="ic" aria-hidden="true"><use href="img/icons.svg#globe"/></svg></i><h3>Check web applications</h3><p>Look for leaked files and weak encryption from outside.</p></div>
+    <div class="card"><i><svg class="ic" aria-hidden="true"><use href="img/icons.svg#wallet"/></svg></i><h3>Find cloud savings</h3><p>See what you pay for in your cloud without using it.</p></div>
+    <div class="card"><i><svg class="ic" aria-hidden="true"><use href="img/icons.svg#list-checks"/></svg></i><h3>Fix with clear steps</h3><p>Each finding explains why it matters and what to do.</p></div>
+  </div>
+</section>
+
+<section class="wrap band start" id="start">
+  <figure><img src="img/security-overview.webp" width="1505" height="925" alt="A security score, the open findings by severity, and scores for five security standards."><figcaption>The overview of Compliance and Security, with made-up data. The scores are not a certification.</figcaption></figure>
+  <div>
+    <h2>Start in three steps</h2>
+    <ol>
+      <li><b>Create an account</b><span>Start with the free plan. You do not need a card.</span></li>
+      <li><b>Connect your systems</b><span>Add a database, a cloud account or a server. The documentation explains each one.</span></li>
+      <li><b>See the first result</b><span>Run a copy, call your new API, or read your security score.</span></li>
+    </ol>
+  </div>
 </section>
 
 <section class="wrap band tint" id="works-with">
-  <div class="lead">
-    <h2>Works with what you already run</h2>
-    <p>Connect the databases, clouds and servers you have. You do not have to move to a new one first.</p>
-  </div>
+  <div class="mid"><h2>Works with what you already run</h2><p>You do not have to move to a new database, cloud or server first.</p></div>
   <div class="runs">
     <div><h3>DB Fabric connects to</h3>
       <ul><li>PostgreSQL</li><li>MySQL</li><li>MariaDB</li><li>SQL Server</li><li>Oracle Database</li><li>IBM Db2</li><li>MongoDB</li><li>Apache Cassandra</li><li>CockroachDB</li><li>ClickHouse</li><li>Elasticsearch</li><li>OpenSearch</li><li>Redis or Valkey</li></ul>
@@ -68,46 +80,26 @@
   </div>
 </section>
 
-<section class="wrap band" id="start">
-  <div class="lead">
-    <h2>From sign-up to your first result</h2>
-    <p>Each product guides you through three steps, and the documentation explains every page.</p>
-  </div>
-  <div class="paths">
-    <div class="from"><h3>With DB Fabric</h3>
-      <ol><li><b>Connect two databases</b><span>Enter their addresses and a user for each. The app tests the connection before it saves it.</span></li><li><b>Choose what to copy</b><span>Tick tables and columns, and draw lines to where they go.</span></li><li><b>Run it, or publish an API</b><span>Start the copy now or on a schedule, or give your applications an address to call.</span></li></ol></div>
-    <div class="to"><h3>With Compliance and Security</h3>
-      <ol><li><b>Connect something to check</b><span>Create a read-only role in your cloud, run a script on a server, or prove that a website is yours.</span></li><li><b>Scan it</b><span>You see a score and a list of findings, with the most serious ones first.</span></li><li><b>Work through the list</b><span>Follow the steps for each finding, then scan again to see that it is gone.</span></li></ol></div>
+<section class="wrap band" id="control">
+  <div class="mid"><h2>You stay in control of your systems</h2><p>These rules are the same in both products.</p></div>
+  <div class="cards">
+    <div class="card"><i><svg class="ic" aria-hidden="true"><use href="img/icons.svg#users"/></svg></i><h3>Kept apart</h3><p>Each organisation has its own users, connections and results.</p></div>
+    <div class="card"><i><svg class="ic" aria-hidden="true"><use href="img/icons.svg#lock"/></svg></i><h3>Stored encrypted</h3><p>Database passwords and cloud credentials are encrypted before they are stored.</p></div>
+    <div class="card"><i><svg class="ic" aria-hidden="true"><use href="img/icons.svg#key-round"/></svg></i><h3>Roles for your team</h3><p>Readers look, maintainers set things up, and admins manage users.</p></div>
+    <div class="card"><i><svg class="ic" aria-hidden="true"><use href="img/icons.svg#scroll-text"/></svg></i><h3>A record of changes</h3><p>The audit log shows who did what, and when.</p></div>
   </div>
 </section>
-
-<section class="apis" id="control">
-  <div class="wrap">
-    <div class="lead">
-      <h2>You stay in control of your systems</h2>
-      <p>These rules are the same in both products.</p>
-    </div>
-    <div class="facts">
-      <div><h3>Kept apart</h3><p>Each organisation has its own users, connections and results, separate from every other organisation.</p></div>
-      <div><h3>Stored encrypted</h3><p>Passwords for databases and credentials for clouds are encrypted before they are stored.</p></div>
-      <div><h3>Roles for your team</h3><p>Readers look, maintainers set things up and run them, and admins manage users.</p></div>
-      <div><h3>A record of changes</h3><p>The audit log shows who did what, and when.</p></div>
-    </div>
-  </div>
-</section>
-
-{{guides}}
 
 <section class="company" id="company">
   <div class="wrap">
     <div>
-      <h2>{{company}}</h2>
-      <p>We make both products ourselves. Tell us what you need, and we will tell you whether they fit, including when they do not.</p>
-    <dl>
-      <div><dt>Email</dt><dd><a href="mailto:{{email}}">{{email}}</a></dd></div>
-      <div><dt>Phone</dt><dd><a href="tel:{{phone_link}}">{{phone}}</a></dd></div>
-      <div><dt>Office</dt><dd>{{address_line}}</dd></div>
-    </dl>
+      <h2>Talk to us</h2>
+      <p>Tell us what you need, and we will tell you whether our products fit, including when they do not.</p>
+      <ul>
+        <li><svg class="ic" aria-hidden="true"><use href="img/icons.svg#mail"/></svg><a href="mailto:{{email}}">{{email}}</a></li>
+        <li><svg class="ic" aria-hidden="true"><use href="img/icons.svg#phone"/></svg><a href="tel:{{phone_link}}">{{phone}}</a></li>
+        <li><svg class="ic" aria-hidden="true"><use href="img/icons.svg#map-pin"/></svg><span>{{company}}<br>{{address_line}}</span></li>
+      </ul>
     </div>
     <form id="contact" action="{{app_url}}/platform/contact" method="post" data-email="{{email}}">
       <h3>Write to us</h3>

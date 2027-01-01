@@ -10,15 +10,16 @@
 <meta property="og:title" content="{{title}}">
 <meta property="og:description" content="{{description}}">
 <meta property="og:site_name" content="{{company}}">
-<meta name="theme-color" content="#1c2250">
+<meta name="theme-color" content="#07474f">
 <link rel="icon" href="img/favicon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
-<link rel="preload" href="fonts/schibsted-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/poppins-700.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="site.css">
 </head>
 <body>
 <a class="skip" href="#main">Skip to the content</a>
 {{test_note}}
+<div class="strip"><div class="wrap"><a href="mailto:{{email}}"><svg class="ic" aria-hidden="true"><use href="img/icons.svg#mail"/></svg>{{email}}</a><a href="tel:{{phone_link}}"><svg class="ic" aria-hidden="true"><use href="img/icons.svg#phone"/></svg>{{phone}}</a><span><svg class="ic" aria-hidden="true"><use href="img/icons.svg#map-pin"/></svg>{{place}}</span></div></div>
 <header class="top">
   <a class="logo" href="index.html"><img src="img/logo.svg" alt="{{company}}, home" width="160" height="32"></a>
   <button class="menu" type="button" aria-expanded="false" aria-controls="nav">Menu</button>
@@ -26,6 +27,10 @@
     <details class="drop"><summary>Products</summary><div>
       <a href="db-fabric.html"{{on_fabric}}><b>DB Fabric</b><span>Move data and serve it as APIs</span></a>
       <a href="cloud-security.html"{{on_scanner}}><b>Compliance and Security</b><span>Find and fix security problems</span></a>
+    </div></details>
+    <details class="drop"><summary>Pricing</summary><div>
+      <a href="db-fabric.html#pricing"><b>DB Fabric</b></a>
+      <a href="cloud-security.html#pricing"><b>Compliance and Security</b></a>
     </div></details>
     {{nav}}
     <details class="drop signin"><summary>Sign in</summary><div>

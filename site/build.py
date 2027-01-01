@@ -144,6 +144,9 @@ def main():
         **{k: esc(v) for k, v in s.items() if isinstance(v, str)},
         "phone_link": re.sub(r"[^+\d]", "", s["phone"]),
         "address_line": esc(", ".join(s["address"])), "address_block": "<br>".join(map(esc, s["address"])),
+        "place": esc(", ".join([re.sub(r"[ 0-9]+$", "", s["address"][-2]), s["address"][-1]]) if len(s["address"]) > 1 else s["address"][0]),
+        "n_engines": str(len(ENGINES[0][1])), "n_guides": "",
+        "n_checks": str(sum(map(int, re.findall(r"<td>(\d+)</td>", (SRC / "cloud-security.html").read_text("utf-8"))))),
         "engines": engines(), "plans": plans(s, s["email"], "DB Fabric", signup), "signup_free": signup("free"),
         "from_price": from_price(s), "scan_from_price": from_price(scan),
         "scan_url": esc(scan["app_url"]), "scan_plans": plans(scan, s["email"], "Compliance and Security", scan_signup), "scan_signup_free": scan_signup("free"),
@@ -162,17 +165,8 @@ def main():
 
     guides, pictures = docs.pages()
     written = {product for *_, product in guides}
-    picks = "".join(f'<div><h3>{esc(docs.PRODUCTS[product][0])}</h3><ul>'
-                    + "".join(f'<li><a href="{g[0]}">{esc(g[1].split(" | ")[0])}</a></li>' for g in [g for g in guides if g[4] == product][:5]) + "</ul></div>"
-                    for product in PARTS if product in written)
-    values["guides"] = f"""<section class="wrap band" id="guides">
-  <div class="lead">
-    <h2>Step-by-step guides for every page</h2>
-    <p>Read how to set up and use each part before you sign up. The same guides are inside the apps.</p>
-  </div>
-  <div class="reads">{picks}</div>
-  <p class="actions"><a class="btn" href="docs.html">See all {len(guides) - 1} guides</a></p>
-</section>""" if guides else ""
+    if guides:
+        values["n_guides"] = f'<div><dt><a href="docs.html">step-by-step guides</a></dt><dd>{len(guides) - 1}</dd></div>'
     values["docs_link"] = '<li><a href="docs.html">Documentation</a></li>' if guides else ""
     for product in PARTS:
         values[f"{product}_docs"] = f'<a href="docs.html#{product}">Documentation</a>' if product in written else ""
