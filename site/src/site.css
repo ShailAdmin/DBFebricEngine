@@ -8,7 +8,7 @@
 @font-face { font-family: Poppins; font-weight: 700; font-display: swap; src: url(fonts/poppins-700.woff2) format("woff2"); }
 @font-face { font-family: Poppins; font-weight: 700; font-display: swap; src: url(fonts/poppins-ext-700.woff2) format("woff2"); unicode-range: U+100-17F, U+20B9; }
 @font-face { font-family: Spline; font-weight: 300 700; font-display: swap; src: url(fonts/spline-sans-mono.woff2) format("woff2"); }
-:root { color-scheme: light; --ink: #12343b; --soft: #4f6a72; --line: #d5e6e8; --edge: #b3ced1; --saffron: #f26a21; --cta: #d4500c; --pale: #ffeadf; --indigo: #0b6a74; --deep: #0a5f68; --dark: #07474f; --mist: #e1f3f3; --wash: #f1f9f9; --lift: 0 1px 2px #07474f0f, 0 14px 40px -14px #07474f33;
+:root { color-scheme: light; --ink: #12343b; --soft: #4f6a72; --line: #d5e6e8; --edge: #b3ced1; --saffron: #f26a21; --cta: #c94b0b; --pale: #ffeadf; --indigo: #0b6a74; --deep: #0a5f68; --dark: #07474f; --mist: #e1f3f3; --wash: #f1f9f9; --lift: 0 1px 2px #07474f0f, 0 14px 40px -14px #07474f33;
   --mono: Spline, ui-monospace, monospace; font: 16px/1.65 Poppins, system-ui, sans-serif; color: var(--ink); background: #fff; scroll-padding-top: 90px; }
 *, ::before, ::after { box-sizing: border-box; min-width: 0; }
 body, h1, h2, h3, p, ul, dl, dd, figure, pre { margin: 0; }
