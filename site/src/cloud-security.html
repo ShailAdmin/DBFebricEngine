@@ -87,6 +87,7 @@
       <tr><th scope="row">Web applications</th><td>21</td><td>From outside, without signing in: encryption, headers and cookies, leaked files, cross-site scripting, SQL injection and old JavaScript libraries</td></tr>
     </tbody>
   </table>
+  <p class="key"><b>Applications in your cloud are found for you.</b> Each cloud scan lists applications there that can be reached over the web. Nothing is sent to them until somebody on your team presses Check. Each one you check counts as a web application in your plan. This list is a preview, like the cloud scans.</p>
   <p class="key"><b>Preview</b> means that we have tested these scans against simulated accounts, not yet against a real one. Compare the first results with what you see in your cloud's own console. The script for servers was tested on Ubuntu. Windows servers are not supported.</p>
 </section>
 
@@ -138,7 +139,7 @@
     <div class="facts">
       <div><h3>Clouds: read-only access</h3><p>On AWS you create a role that can only read, and that only works with a secret ID made for your organisation. Azure and Google Cloud scans use read-only roles too.</p></div>
       <div><h3>Servers: a script you run</h3><p>You run it on the server yourself, so nothing has to be opened in your firewall. It never sends passwords, keys, files or logs.</p></div>
-      <div><h3>Web applications: proof first</h3><p>We request nothing until a DNS record or a file on the site proves that it is yours. The scan then sends harmless test values.</p></div>
+      <div><h3>Web applications: proof first</h3><p>We request nothing until a DNS record, a file on the site, or your connected cloud account proves that it is yours. The scan then sends harmless test values, which appear in your logs.</p></div>
       <div><h3>Your team: roles</h3><p>Readers see findings, maintainers connect and scan, and admins manage users. The audit log records who did what.</p></div>
     </div>
   </div>
