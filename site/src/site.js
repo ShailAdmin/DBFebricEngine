@@ -14,8 +14,16 @@
   const nav = $("#nav"), menu = $(".menu");
   const setMenu = (open) => { nav.classList.toggle("open", open); menu.setAttribute("aria-expanded", open); };
   menu.onclick = () => setMenu(!nav.classList.contains("open"));
-  nav.onclick = (e) => { if (e.target.closest("a")) setMenu(false); };
-  addEventListener("keydown", (e) => { if (e.key === "Escape" && nav.classList.contains("open")) { setMenu(false); menu.focus(); } });
+  const drops = all(".drop");
+  const shut = (but) => drops.forEach((d) => { if (d !== but) d.open = false; });
+  nav.onclick = (e) => { if (e.target.closest("a")) { setMenu(false); shut(); } };
+  drops.forEach((d) => { d.ontoggle = () => { if (d.open) shut(d); }; });
+  addEventListener("click", (e) => { if (!e.target.closest(".drop")) shut(); });
+  addEventListener("focusin", (e) => { if (!e.target.closest(".drop")) shut(); });
+  addEventListener("keydown", (e) => {
+    const open = e.key === "Escape" && drops.find((d) => d.open);
+    if (open) { open.open = false; open.firstElementChild.focus(); } else if (e.key === "Escape" && nav.classList.contains("open")) { setMenu(false); menu.focus(); }
+  });
 
   // The example at the top. Every name and value here is fixed text from this file.
   if ($("#loom")) {
@@ -71,8 +79,10 @@
     setTimeout(() => { drawn = true; }, 1000);
     new ResizeObserver(wires).observe($("#loom"));
     document.fonts?.ready.then(wires);
+  }
 
-    const form = $("#contact"), sent = $("#sent");
+  const form = $("#contact"), sent = $("#sent");
+  if (form) {
     form.onsubmit = async (e) => {
       e.preventDefault();
       const button = form.querySelector("button");
@@ -86,15 +96,16 @@
       } catch { sent.textContent = `Your message was not sent, because our server did not answer. Your text is still here. Try again, or write to ${form.dataset.email}.`; }
       button.disabled = false;
     };
+  }
 
-    const find = $("#find"), names = all(".where li");
+  const find = $("#find"), names = all(".where li");
+  if (find) {
     find.oninput = () => {
       const q = find.value.trim().toLowerCase();
       let n = 0;
       names.forEach((li) => { const hit = li.textContent.toLowerCase().includes(q) || li.closest(".where").firstChild.textContent.toLowerCase().includes(q); li.classList.toggle("dim", !hit); n += hit; });
       $("#found").textContent = !q ? "" : n ? `${n} found` : "Not in the list. Write to us and tell us which one you use.";
     };
-
   }
 
   // The example findings on the security page. Without JavaScript, all of them show.

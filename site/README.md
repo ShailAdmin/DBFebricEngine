@@ -28,7 +28,7 @@ git pull && sudo deploy/install-site.sh
 
 The script looks for both apps on the same server. In the test version, "Sign in" opens each app on its own port. "Create an account" opens an app's sign-up page only if that app takes sign-ups, and otherwise says that sign-up is not open yet. Run the script again after you install an app or change its port or sign-up setting.
 
-`src/cloud-security.html` describes Compliance and Security. The scans of AWS, Azure and Google Cloud are marked as a preview there, because they have not run against a real account. Take the mark off here when you take it off in the app. Do not use the name of the CIS Benchmarks on the site without a CIS membership that allows it.
+`src/index.html` shows both products side by side, with the company and the contact form. `src/db-fabric.html` describes DB Fabric and `src/cloud-security.html` describes Compliance and Security. The scans of AWS, Azure and Google Cloud are marked as a preview there, because they have not run against a real account. Take the mark off here when you take it off in the app. Do not use the name of the CIS Benchmarks on the site without a CIS membership that allows it.
 
 The test version answers on port 8008. The real one answers on port 80 for your domain, and the script prints the command for HTTPS. It does not touch the apps.
 
